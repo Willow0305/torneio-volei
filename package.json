@@ -1,7 +1,7 @@
 {
   "name": "torneio-volei",
   "version": "0.2.0",
-  "description": "Organizador de torneios de vôlei de quadra que funciona sem internet (Windows e celular).",
+  "description": "G-Torneio: gerenciador de torneios de vôlei de quadra que funciona sem internet (Windows e celular).",
   "main": "electron/main.js",
   "private": true,
   "scripts": {
@@ -11,17 +11,18 @@
   },
   "build": {
     "appId": "br.torneio.volei",
-    "productName": "Torneio de Volei",
+    "productName": "G-Torneio",
     "files": [
       "app/**/*",
       "electron/**/*",
       "package.json"
     ],
     "win": {
-      "target": "portable"
+      "target": "portable",
+      "icon": "build/icon.png"
     },
     "portable": {
-      "artifactName": "TorneioVolei-${version}.exe"
+      "artifactName": "G-Torneio-${version}.exe"
     },
     "directories": {
       "output": "dist"

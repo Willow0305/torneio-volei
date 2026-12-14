@@ -225,7 +225,7 @@
         ${tabs.map(([k, l]) => `<a href="#/t/${T.id}/${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('')}`;
       tabsEl.classList.remove('hidden');
       title.textContent = T.name;
-      document.title = T.name + ' · Torneio de Vôlei';
+      document.title = T.name + ' · G-Torneio';
       view.innerHTML = TAB_RENDER[tab]();
       updateSaveBar();
     } else if (p[0] === 'inscricao') {
@@ -234,7 +234,7 @@
       updateSaveBar();
       tabsEl.classList.add('hidden');
       title.textContent = 'Ficha de inscrição';
-      document.title = 'Ficha de inscrição · Torneio de Vôlei';
+      document.title = 'Ficha de inscrição · G-Torneio';
       view.innerHTML = renderRegistration(p[1]);
       mountRegistration();
     } else {
@@ -242,8 +242,8 @@
       aj = null;
       updateSaveBar();
       tabsEl.classList.add('hidden');
-      title.textContent = 'Torneio de Vôlei';
-      document.title = 'Torneio de Vôlei';
+      title.textContent = 'G-Torneio';
+      document.title = 'G-Torneio';
       view.innerHTML = renderHome();
     }
   }
@@ -599,7 +599,7 @@
       'Enviar torneio por código',
       'Mande este código para o outro aparelho (computador ou celular). Lá, na tela inicial, toque em <b>Receber torneio por código</b> e cole. Vai tudo: times, jogadores, chaves, jogos e resultados.',
       code,
-      `Torneio "${t.name}" — no app Torneio de Vôlei, toque em "Receber torneio por código" e cole:`,
+      `Torneio "${t.name}" — no app G-Torneio, toque em "Receber torneio por código" e cole:`,
     );
   };
 
@@ -897,7 +897,7 @@
       `Ficha de inscrição para técnicos · ${esc(tm.name)}`,
       `Envie este código ao técnico. No app dele, em <b>Ficha de inscrição para técnicos</b>, ele cola o código e a ficha abre com o nome do time${cat ? ` e a categoria (${esc(cat)})` : ''}${tm.players.length ? ' e os jogadores já cadastrados' : ''}. Depois ele te devolve um código de resposta para colar em <b>Importar ficha preenchida</b>.`,
       VB.encodeInvite(VB.makeInvite(T, tm)),
-      `Ficha de inscrição do time ${tm.name} — ${T.name}. Abra o app Torneio de Vôlei > Ficha de inscrição para técnicos e cole o código abaixo:`,
+      `Ficha de inscrição do time ${tm.name} — ${T.name}. Abra o app G-Torneio > Ficha de inscrição para técnicos e cole o código abaixo:`,
     );
   };
 

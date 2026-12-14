@@ -1,5 +1,5 @@
 /* Service worker: guarda o app no aparelho para funcionar sem internet. */
-const CACHE = 'volei-v5';
+const CACHE = 'volei-v6';
 const FILES = [
   './',
   './index.html',
@@ -8,6 +8,10 @@ const FILES = [
   './js/pdf.js',
   './js/app.js',
   './icon.svg',
+  './icon-192.png',
+  './icon-512.png',
+  './icon-maskable-512.png',
+  './apple-touch-icon.png',
   './manifest.webmanifest',
 ];
 

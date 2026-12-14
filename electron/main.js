@@ -2,12 +2,16 @@
 const { app, BrowserWindow, shell } = require('electron');
 const path = require('path');
 
+// Os dados (torneios salvos) ficam na pasta do nome antigo do app. Mantém essa pasta
+// para quem já usava a versão "Torneio de Volei" não perder nada com a troca de nome.
+app.setPath('userData', path.join(app.getPath('appData'), 'Torneio de Volei'));
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1200,
     height: 820,
     minWidth: 380,
-    title: 'Torneio de Vôlei',
+    title: 'G-Torneio',
     autoHideMenuBar: true,
     backgroundColor: '#f3f6fa',
     webPreferences: {
@@ -29,6 +33,7 @@ function createWindow() {
     }
   });
 
+  win.setIcon(path.join(__dirname, 'icon.png'));
   win.loadFile(path.join(__dirname, '..', 'app', 'index.html'));
 }
 

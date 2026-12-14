@@ -165,7 +165,7 @@
       });
       objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
       objs[pagesId - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
-      const info = add(`<< /Title ${hexUtf16(this.title)} /Producer (Torneio de Volei) >>`);
+      const info = add(`<< /Title ${hexUtf16(this.title)} /Producer (G-Torneio) >>`);
 
       let out = '%PDF-1.4\n';
       const offsets = [];
@@ -357,7 +357,7 @@
       doc.ops = ops;
       const fy = doc.H - 28;
       doc.line(M, fy - 12, M + CW, fy - 12, { color: LINE, width: 0.5 });
-      doc.text(M, fy, `Gerada em ${generated}${data.source ? ` · ${data.source}` : ''} · app Torneio de Vôlei`, { size: 7.5, color: MUTED, maxWidth: CW - 70 });
+      doc.text(M, fy, `Gerada em ${generated}${data.source ? ` · ${data.source}` : ''} · G-Torneio`, { size: 7.5, color: MUTED, maxWidth: CW - 70 });
       doc.text(M + CW, fy, `Página ${i + 1} de ${total}`, { size: 7.5, color: MUTED, align: 'right' });
     });
 

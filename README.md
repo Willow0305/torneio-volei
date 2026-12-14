@@ -1,4 +1,6 @@
-# 🏐 Torneio de Vôlei
+# 🏐 G-Torneio
+
+**Gerenciador de torneios de vôlei.**
 
 Organizador de torneios de **vôlei de quadra** que funciona **sem internet**, no **Windows** (executável) e no **celular** (app instalável pelo navegador).
 
@@ -30,7 +32,7 @@ Organizador de torneios de **vôlei de quadra** que funciona **sem internet**, n
 ## Como usar
 
 ### Windows
-Baixe o `TorneioVolei-x.y.z.exe` na página de **Releases** do repositório e execute (não precisa instalar). Os dados ficam salvos no próprio computador.
+Baixe o `G-Torneio-x.y.z.exe` na página de **Releases** do repositório e execute (não precisa instalar). Os dados ficam salvos no próprio computador.
 
 ### Celular (Android/iPhone)
 1. Abra o link do GitHub Pages do repositório (ex.: `https://SEU-USUARIO.github.io/torneio-volei/`).
@@ -46,7 +48,7 @@ npm install          # instala Electron (só para o .exe)
 npm test             # testes das regras do torneio
 node tools/serve.js  # abre o app em http://localhost:8080
 npm start            # abre a versão Windows (Electron)
-npm run dist         # gera dist/TorneioVolei-x.y.z.exe
+npm run dist         # gera dist/G-Torneio-x.y.z.exe
 ```
 
 Estrutura:
@@ -73,4 +75,3 @@ Estrutura:
 - Juntar resultados lançados em dois aparelhos ao mesmo tempo (hoje o código substitui o torneio inteiro).
 - Súmula com escalação por partida, contagem de pontos ao vivo (rally a rally) e placar em tela cheia para projetar no ginásio.
 - Agenda automática de quadras e horários.
-- Ícone próprio para o `.exe`.
