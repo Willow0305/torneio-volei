@@ -1,6 +1,6 @@
 {
   "name": "torneio-volei",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "G-Torneio: gerenciador de torneios de vôlei de quadra que funciona sem internet (Windows e celular).",
   "main": "electron/main.js",
   "private": true,
