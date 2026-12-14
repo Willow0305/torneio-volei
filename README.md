@@ -23,6 +23,7 @@ Organizador de torneios de **vôlei de quadra** que funciona **sem internet**, n
 - **Mata-mata automático**: chaveamento por campanha (1º colocado enfrenta o pior classificado), evita times da mesma chave na 1ª rodada, folgas (byes) quando o número não é potência de 2, disputa de 3º lugar e pódio.
 - **100% offline, comunicação por códigos de texto** (enviados por WhatsApp, SMS, e-mail, Bluetooth...):
   - **Ficha de inscrição para técnicos**: cada time tem o botão **📝 Ficha de inscrição**, que gera um código `FICHA1:` com nome do time e categoria. O técnico cola o código no app dele, preenche comissão técnica e jogadores e gera um **código de resposta** `VOLEI1:`, que o organizador cola em **Importar ficha preenchida**.
+  - **Ficha em PDF**: depois de importar a ficha (ou a qualquer momento, no botão **📄 PDF** do time) sai a ficha de inscrição em PDF, com dados do torneio, comissão técnica, jogadores (com aviso de quem está fora da categoria) e campos de assinatura. O técnico também pode baixar o PDF da ficha que preencheu. O PDF é gerado no próprio aparelho, sem internet.
   - **Enviar/receber torneio por código** (`TORNEIO1:`, compactado): leva o torneio inteiro do computador para o celular e vice-versa.
 - **Backup** em arquivo `.json`, impressão e compartilhamento da classificação.
 
@@ -54,6 +55,7 @@ Estrutura:
 |---|---|
 | `app/js/engine.js` | Regras: sorteio, tabela, placar, classificação, desempates, mata-mata (sem interface, testável) |
 | `app/js/app.js` | Interface |
+| `app/js/pdf.js` | Gerador de PDF (sem bibliotecas) e layout da ficha de inscrição |
 | `app/` | App web/PWA (`index.html`, CSS, `sw.js` para funcionar offline) |
 | `electron/` | Janela do Windows |
 | `tests/` | Testes automáticos |

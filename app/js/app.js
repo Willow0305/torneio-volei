@@ -103,6 +103,68 @@
     copyText(text);
   }
 
+  // ---------- ficha em PDF ----------
+  function shortIssue(issue) {
+    if (!issue) return '';
+    if (/acima/.test(issue)) return 'Acima da idade';
+    if (/sem data/.test(issue)) return 'Sem data de nasc.';
+    return 'Data inválida';
+  }
+
+  function pdfFileName(team) {
+    return `ficha-inscricao-${slug(team)}.pdf`;
+  }
+
+  /** Monta o PDF da ficha. info: { tournament, date, place, category, minYear, team, staff, players, source }. */
+  function registrationPdfFile(info) {
+    const bytes = VBPDF.registrationPdf({
+      ...info,
+      players: (info.players || []).map((p) => ({ ...p, issue: shortIssue(VB.eligibilityByYear(info.minYear, p.birthDate)) })),
+      generatedAt: Date.now(),
+    });
+    return new File([bytes], pdfFileName(info.team), { type: 'application/pdf' });
+  }
+
+  function downloadFile(file) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+
+  function canShareFile(file) {
+    try { return !!(navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { return false; }
+  }
+
+  /** Envia o PDF pelo celular (WhatsApp, e-mail...) quando o aparelho permite; senão, baixa o arquivo. */
+  async function sharePdf(file, title) {
+    if (canShareFile(file)) {
+      try { await navigator.share({ files: [file], title }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    downloadFile(file);
+  }
+
+  function tournamentPdfInfo(tm, source) {
+    return {
+      tournament: T.name,
+      date: T.date,
+      place: T.place,
+      category: VB.categoryText(T),
+      minYear: VB.minBirthYear(T),
+      team: tm.name,
+      staff: tm.staff || [],
+      players: tm.players || [],
+      source,
+    };
+  }
+
+  function teamPdf(tm, source) {
+    return registrationPdfFile(tournamentPdfInfo(tm, source));
+  }
+
   // ---------- rotas ----------
   function parseHash() {
     return location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
@@ -425,6 +487,7 @@
         ${issues.length ? `<span class="badge warn" title="${esc(issues.join('\n'))}">⚠ ${issues.length} fora da categoria</span>` : ''}
         <span class="badge">${plural(tm.players.length, 'jogador', 'jogadores')}</span>
         <button class="btn small ghost" data-act="teamForm" data-id="${tm.id}" title="Gerar a ficha de inscrição para o técnico deste time">📝 Ficha de inscrição</button>
+        <button class="btn small ghost" data-act="teamPdf" data-id="${tm.id}" title="Baixar a ficha de inscrição deste time em PDF, para deixar registrado">📄 PDF</button>
         <button class="btn small ghost" data-act="editTeam" data-id="${tm.id}">Editar</button>
         ${locked ? '' : `<button class="icon-btn" title="Remover" aria-label="Remover ${esc(tm.name)}" data-act="removeTeam" data-id="${tm.id}">✕</button>`}
       </li>`;
@@ -451,6 +514,7 @@
           <li>Toque em <b>📝 Ficha de inscrição</b> no time e envie o código ao técnico (WhatsApp, SMS, Bluetooth...).</li>
           <li>O técnico abre o app no celular dele, em <b>Ficha de inscrição para técnicos</b>, cola o código, preenche comissão técnica e jogadores e gera o <b>código de resposta</b>.</li>
           <li>Você cola o código de resposta em <b>Importar ficha preenchida</b>.</li>
+          <li>Para deixar registrado, toque em <b>📄 PDF</b> no time: sai a ficha com comissão técnica, jogadores e campos de assinatura.</li>
         </ol>
         <div class="row">
           <button class="btn secondary" data-act="importReg">Importar ficha preenchida</button>
@@ -611,6 +675,13 @@
     });
   };
 
+  actions.teamPdf = (el) => {
+    const tm = T.teams.find((x) => x.id === el.dataset.id);
+    if (!tm) return;
+    downloadFile(teamPdf(tm, 'emitida pela organização'));
+    toast('Ficha em PDF gerada.');
+  };
+
   actions.importReg = () => openModal(`
     <h2>Importar ficha preenchida</h2>
     <p class="small muted">Cole abaixo o código de resposta que o técnico enviou (começa com <code>VOLEI1:</code>). Se o time já existir, a comissão técnica e os jogadores serão atualizados.</p>
@@ -654,10 +725,22 @@
     }
     tm.players = players;
     tm.staff = staff;
-    closeModal();
     commit();
     const issues = players.filter((p) => VB.playerEligibility(T, p.birthDate)).length;
-    toast(`Inscrição de "${tm.name}" importada.${issues ? ` ⚠ ${issues} jogador(es) fora da categoria.` : ''}`);
+    const file = teamPdf(tm, 'importada pela organização');
+    openModal(`
+      <h2>Inscrição importada</h2>
+      <p><b>${esc(tm.name)}</b>: ${plural(players.length, 'jogador', 'jogadores')} e ${plural(staff.length, 'membro', 'membros')} da comissão técnica.</p>
+      ${issues ? `<div class="notice warn small">⚠ ${plural(issues, 'jogador fora', 'jogadores fora')} da categoria.</div>` : ''}
+      <p class="small muted">Baixe a ficha em PDF para deixar a inscrição registrada (dá para imprimir e colher as assinaturas). Ela também fica disponível depois, no botão <b>📄 PDF</b> do time.</p>
+      <div class="modal-actions">
+        <button class="btn ghost" data-act="closeModal">Fechar</button>
+        ${canShareFile(file) ? '<button class="btn secondary" data-act="shareImportedPdf">Enviar PDF</button>' : ''}
+        <button class="btn" data-act="downloadImportedPdf">📄 Baixar ficha em PDF</button>
+      </div>`, () => {
+      actions.downloadImportedPdf = () => downloadFile(file);
+      actions.shareImportedPdf = () => sharePdf(file, `Ficha de inscrição · ${tm.name}`);
+    });
   };
 
   /** Modal genérico para mostrar um código e enviá-lo (copiar / compartilhar). */
@@ -1333,6 +1416,12 @@
           <button class="btn secondary" data-act="copyReg">Copiar</button>
         </div>
         <p class="small muted">Envie o texto inteiro à organização. Ela cola em <b>Times → Importar ficha preenchida</b>.</p>
+        <h3 style="margin-top:1rem">Ficha em PDF</h3>
+        <p class="small muted">Guarde uma cópia da inscrição em PDF (dá para imprimir e assinar).</p>
+        <div class="row">
+          <button class="btn secondary" data-act="downloadRegPdf">📄 Baixar ficha em PDF</button>
+          <button class="btn ghost hidden" data-act="shareRegPdf" id="shareRegPdfBtn">Enviar PDF</button>
+        </div>
       </div>
       <p><a href="#/">← Voltar ao início</a></p>`;
   }
@@ -1370,12 +1459,27 @@
       const reg = { team: c.team, staff: c.staff, players: c.players };
       if (invite) Object.assign(reg, { tid: invite.tid, teamId: invite.teamId });
       const code = VB.encodeRegistration(reg);
+      lastRegPdf = () => registrationPdfFile({
+        tournament: invite ? invite.tname : '',
+        date: invite ? invite.date : '',
+        place: invite ? invite.place : '',
+        category: invite ? invite.cat : '',
+        minYear,
+        team: c.team,
+        staff: c.staff,
+        players: c.players,
+        source: 'preenchida pelo técnico',
+      });
+      $('#shareRegPdfBtn').classList.toggle('hidden', !canShareFile(lastRegPdf()));
       $('#regCode').value = code;
       $('#regOut').classList.remove('hidden');
       $('#regOut').scrollIntoView({ behavior: 'smooth' });
     });
   }
 
+  let lastRegPdf = null;
+  actions.downloadRegPdf = () => { if (lastRegPdf) downloadFile(lastRegPdf()); };
+  actions.shareRegPdf = () => { if (lastRegPdf) sharePdf(lastRegPdf(), `Ficha de inscrição · ${$('#r-team').value.trim()}`); };
   actions.copyReg = () => copyText($('#regCode').value, 'Código copiado!');
   actions.shareReg = () => shareText(`Inscrição do time ${$('#r-team').value.trim()}:\n${$('#regCode').value}`, 'Inscrição');
   actions.clearDraft = () => {

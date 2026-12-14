@@ -698,6 +698,8 @@
       v: 1,
       tid: t.id,
       tname: t.name,
+      date: t.date || '',
+      place: t.place || '',
       teamId: team.id,
       team: team.name,
       cat: categoryText(t),
