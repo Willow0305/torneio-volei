@@ -1,0 +1,238 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const VB = require('../app/js/engine.js');
+
+function seededRng(seed) {
+  let s = seed;
+  return () => {
+    s = (s * 1664525 + 1013904223) % 4294967296;
+    return s / 4294967296;
+  };
+}
+
+function makeTournament(n, opts) {
+  const t = VB.newTournament('Teste');
+  Object.assign(t.format, opts || {});
+  for (let i = 1; i <= n; i++) t.teams.push(VB.newTeam('Time ' + i));
+  return t;
+}
+
+const s3 = { setsToWin: 3, setPoints: 25, tiebreakPoints: 15, minLead: 2, validate: true };
+
+test('validação de sets', () => {
+  assert.equal(VB.validateSet(25, 20, 0, s3), null);
+  assert.equal(VB.validateSet(27, 25, 0, s3), null);
+  assert.match(VB.validateSet(24, 20, 0, s3), /pelo menos 25/);
+  assert.match(VB.validateSet(25, 24, 0, s3), /diferença mínima/);
+  assert.match(VB.validateSet(28, 20, 0, s3), /acima de 25/);
+  assert.equal(VB.validateSet(15, 13, 4, s3), null); // tie-break
+  assert.match(VB.validateSet(15, 13, 3, s3), /pelo menos 25/);
+});
+
+test('resumo da partida e pontos na tabela', () => {
+  const m = { a: 'x', b: 'y', sets: [[25, 20], [20, 25], [25, 22], [22, 25], [15, 10]] };
+  const r = VB.matchSummary(m, s3);
+  assert.equal(r.finished, true);
+  assert.equal(r.winner, 'x');
+  assert.deepEqual([r.setsA, r.setsB], [3, 2]);
+  assert.deepEqual(VB.matchPoints(r, s3), [2, 1]);
+  const r2 = VB.matchSummary({ a: 'x', b: 'y', sets: [[25, 20], [25, 20], [20, 25], [25, 10]] }, s3);
+  assert.deepEqual(VB.matchPoints(r2, s3), [3, 0]);
+  const extra = VB.matchSummary({ a: 'x', b: 'y', sets: [[25, 20], [25, 20], [25, 20], [25, 20]] }, s3);
+  assert.equal(extra.finished, false);
+  assert.equal(extra.errors.length, 1);
+});
+
+test('W.O. dá a vitória ao time presente', () => {
+  const r = VB.matchSummary({ a: 'x', b: 'y', wo: 'a', sets: [] }, s3);
+  assert.equal(r.winner, 'y');
+  assert.deepEqual([r.setsA, r.setsB], [0, 3]);
+});
+
+test('todos contra todos: cada par joga uma vez e ninguém joga duas vezes na rodada', () => {
+  for (const n of [3, 4, 5, 6, 7, 8]) {
+    const ids = Array.from({ length: n }, (_, i) => 'T' + i);
+    const rounds = VB.roundRobin(ids, false);
+    const seen = new Set();
+    rounds.forEach((pairs) => {
+      const inRound = new Set();
+      pairs.forEach(([a, b]) => {
+        assert.ok(!inRound.has(a) && !inRound.has(b));
+        inRound.add(a); inRound.add(b);
+        const key = [a, b].sort().join('-');
+        assert.ok(!seen.has(key));
+        seen.add(key);
+      });
+    });
+    assert.equal(seen.size, (n * (n - 1)) / 2);
+  }
+});
+
+test('sorteio equilibra as chaves e separa cabeças de chave', () => {
+  const t = makeTournament(10, { numGroups: 3 });
+  t.teams[0].seed = 1; t.teams[1].seed = 2; t.teams[2].seed = 3;
+  VB.startGroups(t, seededRng(42));
+  const sizes = t.groups.map((g) => g.teamIds.length).sort();
+  assert.deepEqual(sizes, [3, 3, 4]);
+  const seedGroups = [0, 1, 2].map((i) => t.groups.findIndex((g) => g.teamIds.includes(t.teams[i].id)));
+  assert.equal(new Set(seedGroups).size, 3);
+  assert.equal(t.matches.length, 3 + 3 + 6);
+});
+
+function playAll(t, rng) {
+  t.matches.filter((m) => m.stage === 'group').forEach((m) => {
+    const aWins = rng() > 0.5;
+    m.sets = aWins ? [[25, 18], [25, 21]] : [[19, 25], [25, 23], [10, 15]];
+  });
+}
+
+test('classificação e mata-mata sem confrontos da mesma chave na 1ª rodada', () => {
+  const t = makeTournament(12, { numGroups: 4, qualifyPerGroup: 2, extraQualifiers: 0 });
+  VB.startGroups(t, seededRng(7));
+  playAll(t, seededRng(3));
+  const q = VB.qualification(t);
+  assert.equal(q.seeds.length, 8);
+  VB.startKnockoutFromGroups(t);
+  assert.equal(t.bracket.rounds.length, 3);
+  const giOf = {};
+  q.seeds.forEach((s) => { giOf[s.id] = s.gi; });
+  t.bracket.rounds[0].forEach((id) => {
+    const m = t.matches.find((x) => x.id === id);
+    assert.notEqual(giOf[m.a], giOf[m.b]);
+  });
+});
+
+test('melhores segundos entram no mata-mata e byes avançam sozinhos', () => {
+  const t = makeTournament(9, { numGroups: 3, qualifyPerGroup: 1, extraQualifiers: 2 });
+  VB.startGroups(t, seededRng(11));
+  playAll(t, seededRng(5));
+  const q = VB.qualification(t);
+  assert.equal(q.seeds.length, 5);
+  assert.ok(q.extras.every((e) => e.pos === 2));
+  VB.startKnockoutFromGroups(t);
+  // 5 times -> chave de 8 com 3 byes
+  const byes = t.bracket.rounds[0].map((id) => t.matches.find((m) => m.id === id)).filter((m) => m.bye);
+  assert.equal(byes.length, 3);
+  const r1 = t.bracket.rounds[1].map((id) => t.matches.find((m) => m.id === id));
+  assert.ok(r1.some((m) => m.a && m.b)); // dois times com bye já se enfrentam
+});
+
+test('mata-mata completo com 3º lugar e pódio', () => {
+  const t = makeTournament(4, { type: 'knockout', thirdPlace: true });
+  VB.startKnockoutOnly(t, seededRng(1));
+  const find = (id) => t.matches.find((m) => m.id === id);
+  t.bracket.rounds[0].forEach((id) => { find(id).sets = [[25, 10], [25, 10]]; });
+  VB.propagate(t);
+  const final = find(t.bracket.rounds[1][0]);
+  const third = find(t.bracket.thirdId);
+  assert.ok(final.a && final.b && third.a && third.b);
+  final.sets = [[10, 25], [10, 25]];
+  third.sets = [[25, 10], [25, 10]];
+  VB.propagate(t);
+  const p = VB.podium(t);
+  assert.equal(p.first, final.b);
+  assert.equal(p.second, final.a);
+  assert.deepEqual(p.third, [third.a]);
+});
+
+test('mudar resultado limpa o jogo seguinte se o classificado mudar', () => {
+  const t = makeTournament(4, { type: 'knockout' });
+  VB.startKnockoutOnly(t, seededRng(2));
+  const find = (id) => t.matches.find((m) => m.id === id);
+  const sf = find(t.bracket.rounds[0][0]);
+  t.bracket.rounds[0].forEach((id) => { find(id).sets = [[25, 10], [25, 10]]; });
+  VB.propagate(t);
+  const final = find(t.bracket.rounds[1][0]);
+  final.sets = [[25, 10], [25, 10]];
+  sf.sets = [[10, 25], [10, 25]];
+  VB.propagate(t);
+  assert.equal(final.a, sf.b);
+  assert.deepEqual(final.sets, []);
+});
+
+test('sets por fase: mata-mata melhor de 3 e finais melhor de 5', () => {
+  const t = makeTournament(8, { type: 'knockout', thirdPlace: true });
+  t.settings.setsToWin = 2;
+  t.settings.stageSets = { ko: 0, semi: 0, final: 3 };
+  VB.startKnockoutOnly(t, seededRng(4));
+  const find = (id) => t.matches.find((m) => m.id === id);
+  const qf = find(t.bracket.rounds[0][0]);
+  const final = find(t.bracket.rounds[2][0]);
+  assert.equal(VB.rulesFor(t, qf).setsToWin, 2);
+  assert.equal(VB.rulesFor(t, find(t.bracket.rounds[1][0])).setsToWin, 2);
+  assert.equal(VB.rulesFor(t, final).setsToWin, 3);
+  assert.equal(VB.rulesFor(t, find(t.bracket.thirdId)).setsToWin, 3);
+  // vence as quartas e semis em 2 sets; a final precisa de 3
+  t.bracket.rounds[0].concat(t.bracket.rounds[1]).forEach((id) => { find(id).sets = [[25, 10], [25, 10]]; VB.propagate(t); });
+  final.sets = [[25, 10], [25, 10]];
+  assert.equal(VB.summary(t, final).finished, false);
+  final.sets.push([25, 10]);
+  assert.equal(VB.summary(t, final).finished, true);
+  // tie-break da final é o 5º set
+  assert.equal(VB.isTiebreakSet(4, VB.rulesFor(t, final)), true);
+});
+
+test('categoria sub-17 pelo ano de nascimento', () => {
+  const t = VB.newTournament('Sub');
+  t.date = '2027-03-10';
+  t.category = { label: 'Sub-17', ageLimit: 17, refYear: 0 };
+  assert.equal(VB.minBirthYear(t), 2011);
+  assert.equal(VB.playerEligibility(t, '2011-01-01'), null);
+  assert.match(VB.playerEligibility(t, '2010-12-31'), /acima da idade/);
+  assert.match(VB.playerEligibility(t, ''), /sem data/);
+  t.category.ageLimit = 0;
+  assert.equal(VB.playerEligibility(t, ''), null);
+});
+
+test('critério personalizado com saldo de pontos', () => {
+  const t = makeTournament(3, { numGroups: 1 });
+  const [a, b, c] = t.teams.map((x) => x.id);
+  // a e b: 1 vitória cada, mesmos pontos; a tem saldo de pontos maior
+  t.matches = [
+    VB.newMatch({ stage: 'group', group: 0, a, b: c, sets: [[25, 5], [25, 5]] }),
+    VB.newMatch({ stage: 'group', group: 0, a: b, b: c, sets: [[25, 23], [25, 23]] }),
+  ];
+  t.settings.criteria = 'custom';
+  t.settings.customOrder = ['pointDiff'];
+  assert.equal(VB.rankTeams([a, b, c], t.matches, t)[0].id, a);
+  assert.match(VB.criteriaLabel(t.settings), /saldo de pontos/);
+});
+
+test('migração de dados antigos (técnico vira comissão técnica)', () => {
+  const old = { id: 'x', name: 'Velho', settings: { setsToWin: 2, criteria: 'fivb' }, format: {}, teams: [{ id: 't', name: 'A', coach: 'Ana', players: [{ name: 'J', number: 1, position: 'Outra' }] }], groups: [], matches: [] };
+  VB.migrate(old);
+  assert.deepEqual(old.teams[0].staff, [{ name: 'Ana', role: 'Técnico' }]);
+  assert.equal(old.teams[0].players[0].position, '');
+  assert.deepEqual(old.settings.stageSets, { ko: 0, semi: 0, final: 0 });
+});
+
+test('convite de time ida e volta', () => {
+  const t = makeTournament(2);
+  t.teams[0].players = [{ name: 'Zé', number: 9, position: 'Central', birthDate: '2010-05-04' }];
+  const code = VB.encodeInvite(VB.makeInvite(t, t.teams[0]));
+  assert.ok(!/[+/=]/.test(code));
+  const back = VB.decodeInvite(code);
+  assert.equal(back.teamId, t.teams[0].id);
+  assert.equal(back.players[0].name, 'Zé');
+  assert.throws(() => VB.decodeInvite('###'));
+});
+
+test('torneio inteiro por código (compactado) ida e volta', async () => {
+  const t = makeTournament(16, { numGroups: 4 });
+  t.teams.forEach((tm) => { for (let i = 1; i <= 12; i++) tm.players.push({ name: 'Jogador ' + i, number: i, birthDate: '2010-01-01', position: 'Central' }); });
+  VB.startGroups(t, seededRng(9));
+  const code = await VB.packTournament(t);
+  assert.match(code, /^TORNEIO1:/);
+  assert.ok(code.length < JSON.stringify(t).length / 2, 'deveria compactar');
+  const back = await VB.unpackTournament('Segue o torneio:\n' + code);
+  assert.equal(back.teams.length, 16);
+  assert.equal(back.matches.length, t.matches.length);
+  await assert.rejects(() => VB.unpackTournament(code.slice(0, 50)));
+});
+
+test('código de inscrição ida e volta com acentos', () => {
+  const reg = { team: 'São José', coach: 'Ana', players: [{ name: 'João', number: 7, position: 'Líbero' }] };
+  const code = VB.encodeRegistration(reg);
+  assert.deepEqual(VB.decodeRegistration('texto antes ' + code), reg);
+  assert.throws(() => VB.decodeRegistration('lixo'));
+});

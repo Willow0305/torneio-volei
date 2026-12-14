@@ -1,0 +1,34 @@
+{
+  "name": "torneio-volei",
+  "version": "0.1.0",
+  "description": "Organizador de torneios de vôlei de quadra que funciona sem internet (Windows e celular).",
+  "main": "electron/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/engine.test.js",
+    "dist": "electron-builder --win portable"
+  },
+  "build": {
+    "appId": "br.torneio.volei",
+    "productName": "Torneio de Volei",
+    "files": [
+      "app/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "portable"
+    },
+    "portable": {
+      "artifactName": "TorneioVolei-${version}.exe"
+    },
+    "directories": {
+      "output": "dist"
+    }
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  }
+}
