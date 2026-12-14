@@ -1,6 +1,6 @@
 {
   "name": "torneio-volei",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Organizador de torneios de vôlei de quadra que funciona sem internet (Windows e celular).",
   "main": "electron/main.js",
   "private": true,
