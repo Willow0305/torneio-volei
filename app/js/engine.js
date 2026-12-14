@@ -122,6 +122,14 @@
     const base = newTournament();
     t.settings = Object.assign({}, base.settings, t.settings || {});
     t.settings.stageSets = Object.assign({}, base.settings.stageSets, t.settings.stageSets || {});
+    // Conserta valores perdidos por um erro antigo em Ajustes (ficavam null).
+    if (![1, 2, 3].includes(t.settings.setsToWin)) t.settings.setsToWin = base.settings.setsToWin;
+    Object.keys(base.settings.stageSets).forEach((k) => {
+      if (![0, 1, 2, 3].includes(t.settings.stageSets[k])) t.settings.stageSets[k] = 0;
+    });
+    ['setPoints', 'tiebreakPoints'].forEach((k) => {
+      if (!(Number(t.settings[k]) > 0)) t.settings[k] = base.settings[k];
+    });
     if (!Array.isArray(t.settings.customOrder)) t.settings.customOrder = criteriaOrder(t.settings).slice();
     t.category = Object.assign({}, base.category, t.category || {});
     (t.teams || []).forEach((tm) => {

@@ -236,3 +236,14 @@ test('código de inscrição ida e volta com acentos', () => {
   assert.deepEqual(VB.decodeRegistration('texto antes ' + code), reg);
   assert.throws(() => VB.decodeRegistration('lixo'));
 });
+
+test('migrate conserta sets perdidos (null) por erro antigo em Ajustes', () => {
+  const t = VB.newTournament('X');
+  t.settings.setsToWin = null;
+  t.settings.stageSets.semi = null;
+  t.settings.stageSets.final = 3;
+  VB.migrate(t);
+  assert.equal(t.settings.setsToWin, 2);
+  assert.equal(t.settings.stageSets.semi, 0);
+  assert.equal(t.settings.stageSets.final, 3);
+});

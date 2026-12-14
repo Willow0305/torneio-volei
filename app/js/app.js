@@ -180,9 +180,11 @@
     const list = [['times', 'Times'], ['chaves', ko ? 'Sorteio' : 'Chaves'], ['jogos', 'Jogos']];
     if (!ko) list.push(['classificacao', 'Classificação']);
     if (ko || t.format.knockout || t.bracket) list.push(['matamata', 'Mata-mata']);
-    list.push(['ajustes', 'Ajustes']);
     return list;
   }
+
+  const ICON_HOME = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9v11h5v-6h4v6h5V9"/></svg>';
+  const ICON_GEAR = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
 
   const TAB_RENDER = {
     times: renderTimes,
@@ -201,8 +203,12 @@
       if (!T) { go('#/'); return; }
       const tabs = tabList(T);
       let tab = p[2];
-      if (!tabs.some(([k]) => k === tab)) tab = T.phase === 'setup' ? 'times' : 'jogos';
-      tabsEl.innerHTML = tabs.map(([k, l]) => `<a href="#/t/${T.id}/${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('');
+      if (tab !== 'ajustes' && !tabs.some(([k]) => k === tab)) tab = 'times';
+      tabsEl.innerHTML = `
+        <a href="#/" class="tab-icon" title="Início (meus torneios)" aria-label="Início (meus torneios)">${ICON_HOME}</a>
+        <a href="#/t/${T.id}/ajustes" class="tab-icon ${tab === 'ajustes' ? 'active' : ''}" title="Ajustes do torneio" aria-label="Ajustes do torneio">${ICON_GEAR}</a>
+        <span class="tab-sep" aria-hidden="true"></span>
+        ${tabs.map(([k, l]) => `<a href="#/t/${T.id}/${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('')}`;
       tabsEl.classList.remove('hidden');
       title.textContent = T.name;
       document.title = T.name + ' · Torneio de Vôlei';
@@ -265,8 +271,11 @@
     if ('num' in el.dataset) {
       v = parseInt(v, 10);
       if (Number.isNaN(v)) v = 0;
-      if (el.min !== '') v = Math.max(Number(el.min), v);
-      if (el.max !== '') v = Math.min(Number(el.max), v);
+      // Só campos <input type="number"> têm mínimo/máximo; em <select> isso virava NaN e o valor se perdia.
+      const min = el.getAttribute('min');
+      const max = el.getAttribute('max');
+      if (min !== null && min !== '') v = Math.max(Number(min), v);
+      if (max !== null && max !== '') v = Math.min(Number(max), v);
     }
     if (el.dataset.key === 'name' && !String(v).trim()) { toast('O nome não pode ficar vazio.'); render(); return; }
     obj[el.dataset.key] = v;
@@ -336,7 +345,7 @@
           <button class="btn secondary" data-act="receiveTournament">Receber torneio por código</button>
           <button class="btn ghost" data-act="importBackup">Importar backup (.json)</button>
         </div>
-        <p class="small muted">Tudo fica salvo neste aparelho e funciona sem internet. Para passar um torneio entre computador e celular, use <b>Ajustes → Enviar torneio por código</b> em um e <b>Receber torneio por código</b> no outro.</p>
+        <p class="small muted">Tudo fica salvo neste aparelho e funciona sem internet. Para passar um torneio entre computador e celular, use <b>⚙ Ajustes → Enviar torneio por código</b> em um e <b>Receber torneio por código</b> no outro.</p>
       </div>`;
   }
 
@@ -445,7 +454,7 @@
 
   actions.receiveTournament = () => openModal(`
     <h2>Receber torneio por código</h2>
-    <p class="small muted">No outro aparelho (computador ou celular), abra o torneio em <b>Ajustes → Enviar torneio por código</b> e mande o código para cá. Cole o texto inteiro abaixo.</p>
+    <p class="small muted">No outro aparelho (computador ou celular), abra o torneio em <b>⚙ Ajustes → Enviar torneio por código</b> e mande o código para cá. Cole o texto inteiro abaixo.</p>
     <textarea id="tCodeIn" class="code-box" placeholder="TORNEIO1:..." style="min-height:140px"></textarea>
     <ul class="errors" id="tCodeErr"></ul>
     <div class="modal-actions">
@@ -496,7 +505,7 @@
     return `
       <div class="card">
         <h2>Times <span class="badge">${T.teams.length}</span>${cat ? ` <span class="badge warn">${esc(cat)}</span>` : ''}</h2>
-        ${locked ? `<div class="notice info">O sorteio já foi feito: dá para editar nomes e jogadores, mas não incluir ou remover times. Para isso use <b>Ajustes → Desfazer sorteio</b>.</div>` : `
+        ${locked ? `<div class="notice info">O sorteio já foi feito: dá para editar nomes e jogadores, mas não incluir ou remover times. Para isso use <b>⚙ Ajustes → Desfazer sorteio</b>.</div>` : `
           <div class="field">
             <label for="newTeams">Adicionar times</label>
             <textarea id="newTeams" placeholder="Um time por linha&#10;Ex.:&#10;Águias&#10;Tubarões&#10;Leões"></textarea>

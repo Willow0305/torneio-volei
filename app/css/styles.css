@@ -72,6 +72,9 @@ h3 { font-size: 1.05rem; }
   white-space: nowrap; border-bottom: 3px solid transparent;
 }
 .tabs a.active { color: var(--blue-2); border-bottom-color: var(--yellow); }
+.tabs a.tab-icon { display: flex; align-items: center; padding: .6rem .65rem; }
+.tabs a.tab-icon:hover { color: var(--blue-2); }
+.tab-sep { flex: none; width: 1px; margin: .6rem .2rem; background: var(--line); }
 
 main { max-width: 1100px; margin: 0 auto; padding: 1rem; padding-bottom: 5rem; outline: none; }
 
