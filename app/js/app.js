@@ -10,7 +10,8 @@
   const modalBody = document.getElementById('modalBody');
 
   let db = load();
-  let T = null; // torneio aberto
+  let T = null; // torneio aberto (na aba Ajustes, aponta para o rascunho)
+  let aj = null; // rascunho dos ajustes: { tid, draft, dirty }
   const ui = { gameFilter: 'all', pendingOnly: false, justDrawn: false };
 
   // ---------- armazenamento ----------
@@ -34,6 +35,15 @@
   }
 
   function commit() {
+    if (aj && T === aj.draft) {
+      // Ajustes: muda só o rascunho; grava quando o usuário tocar em Salvar.
+      aj.dirty = true;
+      const y = window.scrollY;
+      view.innerHTML = renderAjustes(); // não redesenha as abas (o toque nelas não se perde)
+      window.scrollTo(0, y);
+      updateSaveBar();
+      return;
+    }
     if (T) T.updatedAt = Date.now();
     save();
     const y = window.scrollY;
@@ -204,6 +214,10 @@
       const tabs = tabList(T);
       let tab = p[2];
       if (tab !== 'ajustes' && !tabs.some(([k]) => k === tab)) tab = 'times';
+      if (tab === 'ajustes') {
+        if (!aj || aj.tid !== T.id) aj = { tid: T.id, draft: JSON.parse(JSON.stringify(T)), dirty: false };
+        T = aj.draft;
+      } else aj = null;
       tabsEl.innerHTML = `
         <a href="#/" class="tab-icon" title="Início (meus torneios)" aria-label="Início (meus torneios)">${ICON_HOME}</a>
         <a href="#/t/${T.id}/ajustes" class="tab-icon ${tab === 'ajustes' ? 'active' : ''}" title="Ajustes do torneio" aria-label="Ajustes do torneio">${ICON_GEAR}</a>
@@ -213,8 +227,11 @@
       title.textContent = T.name;
       document.title = T.name + ' · Torneio de Vôlei';
       view.innerHTML = TAB_RENDER[tab]();
+      updateSaveBar();
     } else if (p[0] === 'inscricao') {
       T = null;
+      aj = null;
+      updateSaveBar();
       tabsEl.classList.add('hidden');
       title.textContent = 'Ficha de inscrição';
       document.title = 'Ficha de inscrição · Torneio de Vôlei';
@@ -222,6 +239,8 @@
       mountRegistration();
     } else {
       T = null;
+      aj = null;
+      updateSaveBar();
       tabsEl.classList.add('hidden');
       title.textContent = 'Torneio de Vôlei';
       document.title = 'Torneio de Vôlei';
@@ -229,7 +248,15 @@
     }
   }
 
+  let currentHash = location.hash;
   window.addEventListener('hashchange', () => {
+    if (aj && aj.dirty && !location.hash.startsWith(`#/t/${aj.tid}/ajustes`)) {
+      const target = location.hash || '#/';
+      history.replaceState(null, '', currentHash || '#/');
+      askUnsaved(target);
+      return;
+    }
+    currentHash = location.hash;
     closeModal();
     ui.gameFilter = 'all';
     render();
@@ -262,6 +289,91 @@
   });
 
   actions.closeModal = closeModal;
+
+  // ---------- salvar ajustes ----------
+  const saveBar = document.createElement('div');
+  saveBar.id = 'saveBar';
+  saveBar.className = 'save-bar hidden';
+  saveBar.setAttribute('role', 'region');
+  saveBar.setAttribute('aria-label', 'Salvar ajustes');
+  saveBar.innerHTML = `
+    <span class="save-status" id="saveStatus" aria-live="polite"></span>
+    <button type="button" class="btn ghost" data-act="discardSettings" id="discardBtn">Descartar</button>
+    <button type="button" class="btn" data-act="saveSettings" id="saveBtn">Salvar ajustes</button>`;
+  document.body.appendChild(saveBar);
+
+  function updateSaveBar() {
+    const on = !!aj;
+    saveBar.classList.toggle('hidden', !on);
+    document.body.classList.toggle('has-savebar', on);
+    if (!on) return;
+    saveBar.classList.toggle('dirty', aj.dirty);
+    $('#saveStatus').textContent = aj.dirty ? '● Alterações não salvas' : '✓ Tudo salvo';
+    $('#saveBtn').disabled = !aj.dirty;
+    $('#discardBtn').classList.toggle('hidden', !aj.dirty);
+  }
+
+  /** O campo em edição só confirma o valor ao perder o foco: força isso antes de salvar. */
+  function flushField() {
+    const el = document.activeElement;
+    if (el && view.contains(el) && el.blur) el.blur();
+  }
+
+  function savedT() {
+    return aj ? db.tournaments.find((x) => x.id === aj.tid) : T;
+  }
+
+  actions.saveSettings = () => {
+    if (!aj) return;
+    flushField();
+    const i = db.tournaments.findIndex((x) => x.id === aj.tid);
+    if (i < 0) return;
+    aj.draft.updatedAt = Date.now();
+    db.tournaments[i] = aj.draft;
+    save();
+    aj = { tid: aj.tid, draft: JSON.parse(JSON.stringify(aj.draft)), dirty: false };
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+    toast('Ajustes salvos.');
+  };
+
+  actions.discardSettings = () => {
+    if (!aj || !confirm('Descartar as alterações feitas nos ajustes?')) return;
+    aj = null;
+    render();
+    toast('Alterações descartadas.');
+  };
+
+  function askUnsaved(target) {
+    openModal(`
+      <h2>Ajustes não salvos</h2>
+      <p>Você alterou os ajustes do torneio e ainda não salvou. O que deseja fazer?</p>
+      <div class="modal-actions">
+        <button class="btn ghost" data-act="closeModal">Continuar editando</button>
+        <button class="btn secondary" data-act="leaveDiscard">Sair sem salvar</button>
+        <button class="btn" data-act="leaveSave">Salvar e sair</button>
+      </div>`, () => {
+      actions.leaveDiscard = () => { aj = null; closeModal(); location.hash = target; };
+      actions.leaveSave = () => { actions.saveSettings(); aj = null; closeModal(); location.hash = target; };
+    });
+  }
+
+  // Digitar já conta como alteração (o valor é aplicado ao sair do campo).
+  view.addEventListener('input', (ev) => {
+    if (aj && !aj.dirty && ev.target.closest('[data-change]')) {
+      aj.dirty = true;
+      updateSaveBar();
+    }
+  });
+
+  // Fechar/recarregar a página com alterações pendentes. No app do Windows (Electron) isso
+  // impediria fechar a janela sem aviso, então lá não é usado.
+  if (!/Electron/.test(navigator.userAgent)) {
+    window.addEventListener('beforeunload', (e) => {
+      if (aj && aj.dirty) { e.preventDefault(); e.returnValue = ''; }
+    });
+  }
 
   /** Alteração genérica de campo: data-obj = settings | format | (vazio = torneio). */
   changes.set = (el) => {
@@ -474,13 +586,20 @@
     }
   };
 
+  /** Na aba Ajustes, pergunta se salva o rascunho antes de enviar/exportar. */
+  function settledT() {
+    if (aj && aj.dirty && confirm('Há alterações não salvas nos ajustes. Salvar antes?\n\n(OK = salvar · Cancelar = usar a versão já salva)')) actions.saveSettings();
+    return savedT();
+  }
+
   actions.sendTournament = async () => {
-    const code = await VB.packTournament(T);
+    const t = settledT();
+    const code = await VB.packTournament(t);
     showCode(
       'Enviar torneio por código',
       'Mande este código para o outro aparelho (computador ou celular). Lá, na tela inicial, toque em <b>Receber torneio por código</b> e cole. Vai tudo: times, jogadores, chaves, jogos e resultados.',
       code,
-      `Torneio "${T.name}" — no app Torneio de Vôlei, toque em "Receber torneio por código" e cole:`,
+      `Torneio "${t.name}" — no app Torneio de Vôlei, toque em "Receber torneio por código" e cole:`,
     );
   };
 
@@ -1101,6 +1220,15 @@
       <td>${r.setsWon}:${r.setsLost}</td><td>${fmtRatio(r.setRatio)}</td><td>${r.pointsWon}:${r.pointsLost}</td><td>${fmtRatio(r.pointRatio)}</td><td>${r.pointDiff > 0 ? '+' : ''}${r.pointDiff}</td>`;
   }
 
+  const CROSS_ABBR = { winPct: '%V', mpPerMatch: 'P/J', setRatio: 'SA', pointRatio: 'PA', setDiffPerMatch: 'SS/J', pointDiffPerMatch: 'SP/J' };
+
+  function fmtCross(k, v) {
+    if (k === 'winPct') return Math.round(v * 100) + '%';
+    if (k === 'setRatio' || k === 'pointRatio') return fmtRatio(v);
+    const t = v.toFixed(2).replace('.', ',');
+    return (k.endsWith('DiffPerMatch') && v > 0 ? '+' : '') + t;
+  }
+
   const STATS_HEAD = '<th title="Jogos">J</th><th title="Vitórias">V</th><th title="Derrotas">D</th><th title="Pontos na tabela">Pts</th><th title="Sets ganhos:perdidos">Sets</th><th title="Sets average">SA</th><th title="Pontos ganhos:perdidos">Pontos</th><th title="Pontos average">PA</th><th title="Saldo de pontos">SP</th>';
 
   function renderClassificacao() {
@@ -1128,14 +1256,16 @@
     let poolHtml = '';
     if (ko && f.extraQualifiers > 0 && q.pool.length && q.groups.length > 1) {
       const show = q.pool.slice(0, Math.max(f.extraQualifiers + 2, q.groups.length));
+      const cross = VB.crossOrder(T.settings);
+      const crossCols = cross.slice(0, 4);
       poolHtml = `
         <div class="card">
           <h3>Melhores entre os não classificados</h3>
-          <p class="small muted">Como as chaves podem ter tamanhos diferentes, a comparação usa índices por jogo: % de vitórias, pontos por jogo, sets average e pontos average.</p>
+          <p class="small muted">Chaves com mais times fazem mais jogos, então os times de chaves diferentes são comparados <b>por jogo</b>, na ordem dos critérios de desempate escolhidos: ${esc(cross.map((k) => VB.CROSS_LABELS[k]).join(', '))}.</p>
           <div class="table-wrap"><table class="standings">
-            <thead><tr><th>#</th><th class="name">Time</th><th>Chave</th><th title="% de vitórias">%V</th><th title="Pontos por jogo">P/J</th><th>SA</th><th>PA</th></tr></thead>
-            <tbody>${show.map((r, i) => `<tr class="${extras.has(r.id) ? 'x' : ''}"><td>${i + 1}</td><td class="name">${esc(r.name)}</td><td>${r.pos}º ${esc(r.groupName.replace('Chave ', ''))}</td>
-              <td>${Math.round(r.winPct * 100)}%</td><td>${r.mpPerMatch.toFixed(2).replace('.', ',')}</td><td>${fmtRatio(r.setRatio)}</td><td>${fmtRatio(r.pointRatio)}</td></tr>`).join('')}</tbody>
+            <thead><tr><th>#</th><th class="name">Time</th><th>Chave</th><th title="Jogos">J</th>${crossCols.map((k) => `<th title="${esc(VB.CROSS_LABELS[k])}">${CROSS_ABBR[k]}</th>`).join('')}</tr></thead>
+            <tbody>${show.map((r, i) => `<tr class="${extras.has(r.id) ? 'x' : ''}"><td>${i + 1}</td><td class="name">${esc(r.name)}</td><td>${r.pos}º ${esc(r.groupName.replace('Chave ', ''))}</td><td>${r.played}</td>
+              ${crossCols.map((k) => `<td>${fmtCross(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody>
           </table></div>
         </div>`;
     }
@@ -1170,7 +1300,8 @@
       </div>
       ${tables}
       ${poolHtml}
-      <p class="small muted">J jogos · V vitórias · D derrotas · Pts pontos (3 por vitória; no tie-break 2 para quem vence e 1 para quem perde) · SA sets ganhos ÷ perdidos · PA pontos ganhos ÷ perdidos · MAX = não perdeu nenhum.</p>`;
+      <p class="small muted">J jogos · V vitórias · D derrotas · Pts pontos (3 por vitória; no tie-break 2 para quem vence e 1 para quem perde) · Sets ganhos:perdidos · SA sets average (ganhos ÷ perdidos) · Pontos ganhos:perdidos · PA pontos average (ganhos ÷ perdidos) · SP saldo de pontos (ganhos − perdidos) · MAX = não perdeu nenhum set ou ponto.<br>
+        <b>Ordem de desempate:</b> ${esc(VB.criteriaOrder(T.settings).map((c) => VB.CRITERIA[c]).join(' → '))} → sorteio. Para mudar: ⚙ Ajustes → Critérios de desempate.</p>`;
   }
 
   actions.genKo = () => {
@@ -1319,6 +1450,7 @@
           </li>`).join('')}</ol>
           ${unused.length ? `<select data-change="critAdd" style="max-width:280px"><option value="">+ Adicionar critério</option>${unused.map((k) => `<option value="${k}">${esc(VB.CRITERIA[k])}</option>`).join('')}</select>` : ''}` : ''}
         <div class="hint" style="margin-top:.5rem">Se tudo empatar, o último critério é sorteio. Saldo = ganhos − perdidos; average = ganhos ÷ perdidos.<br>
+          Para escolher os melhores de fora (times de chaves diferentes) valem os mesmos critérios, calculados <b>por jogo</b> (ex.: saldo de pontos por jogo), porque chaves com mais times fazem mais jogos.<br>
           Pontos na tabela: vitória por 3x0/3x1 (ou 2x0) = 3 pts; vitória no tie-break = 2 pts e o perdedor leva 1; W.O. = 3 pts e 0.</div>
       </div>
       <div class="card">
@@ -1344,10 +1476,11 @@
   }
 
   actions.exportBackup = () => {
-    const blob = new Blob([JSON.stringify(T, null, 2)], { type: 'application/json' });
+    const t = settledT();
+    const blob = new Blob([JSON.stringify(t, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `torneio-${slug(T.name)}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `torneio-${slug(t.name)}-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1356,17 +1489,23 @@
 
   actions.undoDraw = () => {
     if (!confirm('Desfazer o sorteio? Todos os jogos e resultados deste torneio serão apagados (os times continuam).')) return;
-    T.groups = [];
-    T.matches = [];
-    T.bracket = null;
-    T.phase = 'setup';
-    commit();
+    // Vale na hora (no torneio salvo e também no rascunho dos ajustes, se houver).
+    [savedT(), aj && aj.draft].filter(Boolean).forEach((t) => {
+      t.groups = [];
+      t.matches = [];
+      t.bracket = null;
+      t.phase = 'setup';
+    });
+    savedT().updatedAt = Date.now();
+    save();
+    render();
     toast('Sorteio desfeito.');
   };
 
   actions.deleteTournament = () => {
     if (!confirm(`Excluir "${T.name}" deste aparelho? Isso não pode ser desfeito (a não ser que você tenha um backup).`)) return;
     db.tournaments = db.tournaments.filter((x) => x.id !== T.id);
+    aj = null;
     save();
     go('#/');
     toast('Torneio excluído.');

@@ -19,7 +19,7 @@ Organizador de torneios de **vôlei de quadra** que funciona **sem internet**, n
   - outras opções: pontos primeiro, saldo de sets/pontos, ou **personalizado** (escolha os critérios e a ordem, incluindo saldo de pontos).
 - **Sets por fase**: ex.: chaves em melhor de 3, semifinais e final em melhor de 5.
   - Pontos: 3x0/3x1 (ou 2x0) = 3 pts; vitória no tie-break = 2 pts e o perdedor leva 1.
-- **Classificados**: o organizador escolhe quantos passam por chave e quantos **"melhores entre os de fora"** entram (ex.: o melhor 3º colocado). Como as chaves podem ter tamanhos diferentes, essa comparação usa índices por jogo.
+- **Classificados**: o organizador escolhe quantos passam por chave e quantos **"melhores entre os de fora"** entram (ex.: o melhor 3º colocado). Como as chaves podem ter tamanhos diferentes, essa comparação segue os critérios de desempate escolhidos, mas **por jogo** (ex.: saldo de pontos por jogo), para não favorecer quem jogou mais.
 - **Mata-mata automático**: chaveamento por campanha (1º colocado enfrenta o pior classificado), evita times da mesma chave na 1ª rodada, folgas (byes) quando o número não é potência de 2, disputa de 3º lugar e pódio.
 - **100% offline, comunicação por códigos de texto** (enviados por WhatsApp, SMS, e-mail, Bluetooth...):
   - **Ficha de inscrição para técnicos**: cada time tem o botão **📝 Ficha de inscrição**, que gera um código `FICHA1:` com nome do time e categoria. O técnico cola o código no app dele, preenche comissão técnica e jogadores e gera um **código de resposta** `VOLEI1:`, que o organizador cola em **Importar ficha preenchida**.

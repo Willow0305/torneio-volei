@@ -74,6 +74,37 @@
   // Usado para comparar times de chaves diferentes (que podem ter tamanhos diferentes):
   // tudo é normalizado por jogo ou por razão.
   const CROSS_ORDER = ['winPct', 'mpPerMatch', 'setRatio', 'pointRatio'];
+  // Cada critério da chave e o equivalente "por jogo" (chaves maiores fazem mais jogos).
+  const CROSS_OF = {
+    wins: 'winPct',
+    matchPoints: 'mpPerMatch',
+    setRatio: 'setRatio',
+    pointRatio: 'pointRatio',
+    setDiff: 'setDiffPerMatch',
+    pointDiff: 'pointDiffPerMatch',
+  };
+  const CROSS_LABELS = {
+    winPct: '% de vitórias',
+    mpPerMatch: 'pontos por jogo',
+    setRatio: 'sets average',
+    pointRatio: 'pontos average',
+    setDiffPerMatch: 'saldo de sets por jogo',
+    pointDiffPerMatch: 'saldo de pontos por jogo',
+  };
+
+  /**
+   * Ordem para comparar times de chaves diferentes (melhores de fora e ordem dos classificados):
+   * segue os critérios escolhidos, convertidos para "por jogo"; confronto direto não se aplica.
+   */
+  function crossOrder(s) {
+    const out = [];
+    criteriaOrder(s).forEach((c) => {
+      const k = CROSS_OF[c];
+      if (k && !out.includes(k)) out.push(k);
+    });
+    CROSS_ORDER.forEach((k) => { if (!out.includes(k)) out.push(k); });
+    return out;
+  }
 
   // ---------- criação ----------
   function newTournament(name) {
@@ -345,6 +376,8 @@
       x.pointDiff = x.pointsWon - x.pointsLost;
       x.winPct = x.played ? x.wins / x.played : 0;
       x.mpPerMatch = x.played ? x.matchPoints / x.played : 0;
+      x.setDiffPerMatch = x.played ? x.setDiff / x.played : 0;
+      x.pointDiffPerMatch = x.played ? x.pointDiff / x.played : 0;
     });
     return st;
   }
@@ -486,7 +519,7 @@
     const K = Math.max(0, t.format.qualifyPerGroup | 0);
     const E = Math.max(0, t.format.extraQualifiers | 0);
     const gs = groupStandings(t);
-    const cross = compareBy(CROSS_ORDER);
+    const cross = compareBy(crossOrder(t.settings));
     const direct = [];
     const pool = [];
     gs.forEach((g) => g.rows.forEach((r, i) => {
@@ -798,7 +831,7 @@
   const api = {
     STAFF_ROLES, criteriaOrder, criteriaLabel, migrate, categoryRefYear, minBirthYear, categoryText,
     playerEligibility, eligibilityByYear, stageOf, setsToWinFor, rulesFor, summary, setsLabel, makeInvite, encodeInvite, decodeInvite, inviteBody, packTournament, unpackTournament,
-    uid, shuffle, ratio, POSITIONS, CRITERIA, CRITERIA_PRESETS, CROSS_ORDER,
+    uid, shuffle, ratio, POSITIONS, CRITERIA, CRITERIA_PRESETS, CROSS_ORDER, CROSS_LABELS, crossOrder,
     newTournament, newTeam, newMatch, maxSets, isTiebreakSet, validateSet, matchSummary, matchPoints,
     computeStats, rankTeams, roundRobin, drawGroups, buildGroupMatches, hasResults, startGroups, moveTeam,
     groupStandings, qualification, bracketOrder, avoidSameGroup, roundName, buildKnockout,

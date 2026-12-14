@@ -245,7 +245,26 @@ dialog::backdrop { background: rgba(10, 20, 35, .55); }
   background: #1b2430; color: #fff; padding: .7rem 1.1rem; border-radius: 10px; z-index: 50;
   transition: transform .25s ease; max-width: calc(100vw - 2rem); box-shadow: var(--shadow);
 }
+#toast:not(.show) { visibility: hidden; transition: transform .25s ease, visibility 0s .25s; }
 #toast.show { transform: translateX(-50%) translateY(0); }
+body.has-savebar #toast { bottom: calc(5rem + env(safe-area-inset-bottom)); }
+body.has-savebar main { padding-bottom: 7rem; }
+
+/* barra de salvar dos ajustes: sempre visível na parte de baixo da tela */
+.save-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+  display: flex; align-items: center; gap: .5rem; flex-wrap: wrap;
+  padding: .65rem max(1rem, calc((100vw - 1100px) / 2 + 1rem)) calc(.65rem + env(safe-area-inset-bottom));
+  background: var(--card); border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgba(16, 36, 64, .08);
+}
+.save-bar.hidden { display: none; }
+.save-status { flex: 1; min-width: 9rem; font-weight: 600; color: var(--ok); }
+.save-bar.dirty .save-status { color: var(--warn); }
+.save-bar.dirty { border-top: 3px solid var(--yellow); }
+@media (max-width: 560px) {
+  .save-status { flex-basis: 100%; }
+  .save-bar .btn { flex: 1; }
+}
 
 .crit-list { margin: .25rem 0 .6rem; padding-left: 1.4rem; max-width: 420px; }
 .crit-list li { padding: .15rem 0; }
@@ -257,7 +276,7 @@ dialog::backdrop { background: rgba(10, 20, 35, .55); }
 .notice.info { background: color-mix(in srgb, var(--blue-2) 12%, transparent); color: var(--text); }
 
 @media print {
-  .topbar, .tabs, .btn, .filters, .no-print, #toast { display: none !important; }
+  .topbar, .tabs, .btn, .filters, .no-print, #toast, .save-bar { display: none !important; }
   body { background: #fff; color: #000; }
   .card { box-shadow: none; border: 1px solid #ccc; break-inside: avoid; }
   main { padding: 0; }

@@ -247,3 +247,31 @@ test('migrate conserta sets perdidos (null) por erro antigo em Ajustes', () => {
   assert.equal(t.settings.stageSets.semi, 0);
   assert.equal(t.settings.stageSets.final, 3);
 });
+
+test('melhores de fora seguem os critérios escolhidos, por jogo', () => {
+  const s = { criteria: 'saldo' };
+  assert.deepEqual(VB.crossOrder(s).slice(0, 3), ['winPct', 'setDiffPerMatch', 'pointDiffPerMatch']);
+  assert.ok(!VB.crossOrder({ criteria: 'custom', customOrder: ['h2h', 'pointDiff'] }).includes('h2h'));
+  assert.equal(VB.crossOrder({ criteria: 'custom', customOrder: ['pointDiff', 'wins'] })[0], 'pointDiffPerMatch');
+
+  // Chave A com 4 times (3 jogos cada) e chave B com 3 times (2 jogos cada).
+  const t = makeTournament(7, { numGroups: 2, qualifyPerGroup: 0, extraQualifiers: 1, knockout: true });
+  t.settings.criteria = 'custom';
+  t.settings.customOrder = ['pointDiff'];
+  VB.startGroups(t, seededRng(3));
+  const gi4 = t.groups[0].teamIds.length === 4 ? 0 : 1;
+  const starA = t.groups[gi4].teamIds[0]; // vence os 3 jogos por 4 pontos/set: saldo +24 (8 por jogo)
+  const starB = t.groups[1 - gi4].teamIds[0]; // vence os 2 jogos por 5 pontos/set: saldo +20 (10 por jogo)
+  t.matches.filter((m) => m.stage === 'group').forEach((m) => {
+    const star = [starA, starB].find((x) => x === m.a || x === m.b);
+    const margin = star === starA ? 4 : star === starB ? 5 : 1;
+    const aWins = star ? m.a === star : true;
+    m.sets = [0, 1].map(() => (aWins ? [25, 25 - margin] : [25 - margin, 25]));
+  });
+  const q = VB.qualification(t);
+  const rA = q.pool.find((r) => r.id === starA);
+  const rB = q.pool.find((r) => r.id === starB);
+  assert.equal(rA.pointDiff, 24);
+  assert.equal(rB.pointDiff, 20);
+  assert.equal(q.extras[0].id, starB); // por jogo, o time da chave menor é melhor
+});
