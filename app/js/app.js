@@ -118,6 +118,72 @@
     copyText(text);
   }
 
+  // ---------- inscrição online (Firebase Firestore, via REST) ----------
+  const FB = {
+    apiKey: 'AIzaSyDqJ7Xn9DU4_vxYDepncDIXE9H5KT6w-mg',
+    base: 'https://firestore.googleapis.com/v1/projects/g-torneio/databases/(default)/documents/fichas',
+  };
+
+  /** Erro do envio online: kind = 'offline' | 'closed' | 'server'. */
+  function fbError(kind, msg) {
+    const e = new Error(msg);
+    e.kind = kind;
+    return e;
+  }
+
+  async function fbFetch(url, opts) {
+    let res;
+    try {
+      res = await fetch(url, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts));
+    } catch (e) {
+      throw fbError('offline', 'Sem conexão com a internet.');
+    }
+    if (res.ok) return res.status === 204 ? null : res.json().catch(() => null);
+    if (res.status === 404 || res.status === 403 || res.status === 400) throw fbError('closed', 'Inscrição online indisponível para este time.');
+    throw fbError('server', `O servidor não respondeu (erro ${res.status}). Tente de novo em instantes.`);
+  }
+
+  const fbStr = (v) => ({ stringValue: String(v) });
+  function fbFields(sub, rev, at) {
+    return { fields: { v: { integerValue: '1' }, sub: sub ? fbStr(sub) : { nullValue: null }, rev: fbStr(rev || ''), at: fbStr(at || '') } };
+  }
+
+  /** Cria o documento vazio do time (se já existir, tudo bem). */
+  async function fbCreate(key) {
+    try {
+      await fbFetch(`${FB.base}?documentId=${key}&key=${FB.apiKey}`, { method: 'POST', body: JSON.stringify(fbFields(null)) });
+    } catch (e) {
+      if (e.kind !== 'closed') throw e; // 409/400 = já existe
+    }
+  }
+
+  /** Lê o documento do time: { sub, rev, at } ou null (não existe). */
+  async function fbGet(key) {
+    try {
+      const d = await fbFetch(`${FB.base}/${key}?key=${FB.apiKey}`);
+      const f = (d && d.fields) || {};
+      return { sub: f.sub && f.sub.stringValue || '', rev: f.rev && f.rev.stringValue || '', at: f.at && f.at.stringValue || '' };
+    } catch (e) {
+      if (e.kind === 'closed') return null;
+      throw e;
+    }
+  }
+
+  /** Grava (técnico: envia a ficha) ou limpa (anfitrião: sub vazio) o documento existente. */
+  function fbPut(key, sub, rev, at) {
+    return fbFetch(`${FB.base}/${key}?key=${FB.apiKey}&currentDocument.exists=true`, { method: 'PATCH', body: JSON.stringify(fbFields(sub, rev, at)) });
+  }
+
+  async function fbDelete(key) {
+    try { await fbFetch(`${FB.base}/${key}?key=${FB.apiKey}`, { method: 'DELETE' }); } catch (e) { if (e.kind !== 'closed') throw e; }
+  }
+
+  function fmtWhen(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
   // ---------- ficha em PDF ----------
   function shortIssue(issue) {
     if (!issue) return '';
@@ -233,6 +299,7 @@
       document.title = T.name + ' · G-Torneio';
       view.innerHTML = (tab === 'ajustes' ? '' : roadmapHtml(T)) + TAB_RENDER[tab]();
       updateSaveBar();
+      if (tab === 'times' && VB.onlineOpen(T) && Date.now() - (inbox.tid === T.id ? inbox.at : 0) > 5000) refreshInbox();
     } else if (p[0] === 'inscricao') {
       T = null;
       aj = null;
@@ -509,6 +576,7 @@
     const t = VB.newTournament('');
     t.name = '';
     t.settings.stageSets = { ko: 0, semi: 3, final: 3 }; // semifinais e final em melhor de 5
+    t.online = { enabled: true, open: true };
     return { step: 0, t, fmt: 'groups' };
   }
 
@@ -547,7 +615,8 @@
             <div class="hint">FIVB: 2</div></div>
           <div class="field"><label for="wz-min">Mínimo de jogadores</label><input id="wz-min" type="number" min="1" max="99" inputmode="numeric" value="${r.minPlayers ?? ''}" placeholder="Sem mínimo"><div class="hint">Para entrar em quadra: 6</div></div>
         </div>
-        <div class="field" style="max-width:260px"><label for="wz-dl">Prazo das inscrições (opcional)</label><input id="wz-dl" type="date" value="${esc(r.deadline)}"><div class="hint">Aparece na ficha do técnico.</div></div>`;
+        <div class="field" style="max-width:260px"><label for="wz-dl">Prazo das inscrições (opcional)</label><input id="wz-dl" type="date" value="${esc(r.deadline)}"><div class="hint">Aparece na ficha do técnico.</div></div>
+        <label class="check"><input type="checkbox" id="wz-online" ${t.online && t.online.enabled ? 'checked' : ''}> <span><b>Inscrição online</b>: o técnico envia a ficha pelo link direto para o torneio e você aceita. <span class="muted">Precisa de internet para enviar e receber; sem internet, continua valendo o código de resposta.</span></span></label>`;
       case 3: return `
         <div class="field"><label>Tipo de disputa</label>
           <div class="choice">
@@ -585,7 +654,7 @@
     const rows = [
       ['Torneio', [esc(t.name), fmtDate(t.date), esc(t.place)].filter(Boolean).join(' · '), 0],
       ['Categoria', esc(VB.categoryText(t)) || 'Adulto / livre', 1],
-      ['Inscrições', [esc(VB.limitsText(t.roster)) || 'sem limites', t.roster.deadline ? `até ${fmtDate(t.roster.deadline)}` : ''].filter(Boolean).join(' · '), 2],
+      ['Inscrições', [esc(VB.limitsText(t.roster)) || 'sem limites', t.roster.deadline ? `até ${fmtDate(t.roster.deadline)}` : '', t.online.enabled ? 'envio online pelo link' : 'por código de resposta'].filter(Boolean).join(' · '), 2],
       ['Formato', fmtTxt + (wz.fmt === 'groups' ? ' · chaves definidas antes do sorteio' : '')
         + (wz.fmt === 'rr' ? (s.doubleRound ? ' · turno e returno' : '') : (f.thirdPlace ? ' · com 3º lugar' : '')), 3],
       ['Partidas', VB.setsLabel(s.setsToWin) + (wz.fmt === 'rr' ? '' : ` · semifinais: ${setTxt(s.stageSets.semi)} · final: ${setTxt(s.stageSets.final)}`)
@@ -619,6 +688,7 @@
       }
       case 2: {
         const lib = $('#wz-lib').value;
+        t.online = $('#wz-online').checked ? { enabled: true, open: true } : { enabled: false, open: false };
         t.roster = VB.normalizeLimits({ maxPlayers: numOrNull('#wz-max'), maxLiberos: lib === '' ? null : Number(lib), minPlayers: numOrNull('#wz-min'), deadline: $('#wz-dl').value });
         const r = t.roster;
         if (r.maxPlayers !== null && r.minPlayers !== null && r.minPlayers > r.maxPlayers) return 'O mínimo de jogadores é maior que o máximo.';
@@ -818,6 +888,7 @@
           </div>
           <div class="row"><button class="btn" data-act="addTeams">Adicionar</button></div>`}
       </div>
+      ${onlineCardHtml()}
       <div class="card">
         ${T.teams.length ? `<ul class="team-list">${items}</ul>` : '<div class="empty">Nenhum time cadastrado.</div>'}
       </div>
@@ -825,8 +896,11 @@
         <h3>Ficha de inscrição para técnicos</h3>
         <ol class="small muted" style="margin-top:0;padding-left:1.2rem">
           <li>Toque em <b>📝 Ficha de inscrição</b> no time e envie o <b>link</b> ao técnico (WhatsApp, SMS, e-mail...). Sem internet, dá para enviar como código.</li>
+          ${VB.onlineOpen(T) ? `
+          <li>O técnico abre o link no navegador, <b>sem instalar nada</b>, preenche comissão técnica e jogadores e toca em <b>Enviar inscrição</b> (precisa de internet).</li>
+          <li>A ficha aparece em <b>📥 Fichas recebidas</b>: você confere e aceita. Se ele estiver sem internet, manda o código de resposta, que você cola em <b>Importar ficha preenchida</b>.</li>` : `
           <li>O técnico abre o link no navegador, <b>sem instalar nada</b>, preenche comissão técnica e jogadores e gera o <b>código de resposta</b>.</li>
-          <li>Você cola o código de resposta em <b>Importar ficha preenchida</b>.</li>
+          <li>Você cola o código de resposta em <b>Importar ficha preenchida</b>.</li>`}
           <li>Para deixar registrado, toque em <b>📄 PDF</b> no time: sai a ficha com comissão técnica, jogadores e campos de assinatura.</li>
         </ol>
         <div class="row">
@@ -840,6 +914,197 @@
     const l = VB.rosterCheck(T.roster, tm.players).filter((x) => x.kind !== 'min' || tm.players.length > 0);
     return l.length ? `<span class="badge warn" title="${esc(l.map((x) => x.msg).join('\n'))}">⚠ ${l.some((x) => x.kind === 'min') && l.length === 1 ? 'abaixo do mínimo' : 'fora do limite'}</span>` : '';
   }
+
+  // ---------- inscrição online: lado do anfitrião ----------
+  const inbox = { tid: null, items: {}, at: 0, error: '', busy: false };
+
+  function onlineCardHtml() {
+    const o = T.online || {};
+    if (!o.enabled) {
+      return `<div class="card flat">
+        <h3>📶 Inscrição online</h3>
+        <p class="small muted" style="margin-top:0">O técnico preenche pelo link e envia a ficha <b>direto para este torneio</b>; você só confere e aceita. Precisa de internet para enviar e para receber. Quem não tiver o link não consegue ver nem alterar nada.</p>
+        <button class="btn secondary" data-act="onlineEnable">Ativar inscrição online</button>
+      </div>`;
+    }
+    if (!o.open) {
+      return `<div class="card flat">
+        <h3>📶 Inscrição online encerrada</h3>
+        <p class="small muted" style="margin-top:0">Os links não aceitam mais envios. Os técnicos ainda podem mandar o código de resposta.</p>
+        <div class="row"><button class="btn secondary" data-act="onlineReopen">Reabrir inscrições online</button><button class="btn ghost" data-act="onlineDisable">Desativar</button></div>
+      </div>`;
+    }
+    return `<div class="card">
+      <h3>📥 Fichas recebidas</h3>
+      <div id="inboxBox" aria-live="polite">${inboxHtml()}</div>
+      <div class="row" style="margin-top:.6rem">
+        <button class="btn small secondary" data-act="inboxRefresh">Atualizar</button>
+        <span class="spacer"></span>
+        <button class="btn small ghost" data-act="onlineClose">Encerrar inscrições online</button>
+      </div>
+      <p class="small muted" style="margin-bottom:0">Atualiza sozinho enquanto esta tela estiver aberta e com internet. Nada entra no torneio sem o seu aceite.</p>
+    </div>`;
+  }
+
+  function pendingOnline() {
+    if (inbox.tid !== T.id) return [];
+    return T.teams.filter((tm) => {
+      const it = inbox.items[tm.id];
+      return it && it.sub && tm.online && it.rev !== tm.online.rev;
+    });
+  }
+
+  function inboxHtml() {
+    if (inbox.tid !== T.id) return '<p class="small muted">Verificando…</p>';
+    const list = pendingOnline();
+    const err = inbox.error ? `<div class="notice warn small">${esc(inbox.error)}</div>` : '';
+    if (!list.length) return `${err}<p class="small muted" style="margin:.2rem 0">Nenhuma ficha nova${inbox.at ? ` · conferido às ${new Date(inbox.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}.</p>`;
+    return `${err}<ul class="team-list">${list.map((tm) => {
+      const it = inbox.items[tm.id];
+      return `<li><span class="team-name">${esc(tm.name)}</span>
+        ${tm.online.acceptedAt ? '<span class="badge warn">🔄 Atualizada pelo técnico</span>' : '<span class="badge ok">Nova</span>'}
+        <span class="small muted">${esc(fmtWhen(it.at))}</span><span class="spacer"></span>
+        <button class="btn small" data-act="inboxView" data-id="${tm.id}">Ver</button></li>`;
+    }).join('')}</ul>`;
+  }
+
+  function paintInbox() {
+    const box = $('#inboxBox');
+    if (box && T && inbox.tid === T.id) box.innerHTML = inboxHtml();
+  }
+
+  async function refreshInbox() {
+    const t = T;
+    if (!t || !VB.onlineOpen(t) || inbox.busy) return;
+    inbox.busy = true;
+    const teams = t.teams.filter((tm) => tm.online && tm.online.key);
+    const res = await Promise.allSettled(teams.map((tm) => fbGet(tm.online.key)));
+    inbox.busy = false;
+    if (inbox.tid !== t.id) inbox.items = {};
+    inbox.tid = t.id;
+    inbox.error = '';
+    res.forEach((r, i) => {
+      const tm = teams[i];
+      if (r.status === 'rejected') { inbox.error = r.reason.kind === 'offline' ? 'Sem internet: não deu para conferir as fichas agora.' : r.reason.message; return; }
+      const d = r.value;
+      inbox.items[tm.id] = d;
+      // Ficha já tratada que ficou no servidor: apaga (só fica lá o tempo necessário).
+      if (d && d.sub && d.rev === tm.online.rev) fbPut(tm.online.key, null).catch(() => {});
+    });
+    inbox.at = Date.now();
+    if (T === t) paintInbox();
+  }
+
+  setInterval(() => {
+    if (T && !aj && document.visibilityState === 'visible' && /\/times$/.test(location.hash)) refreshInbox();
+  }, 30000);
+
+  /** Cria os documentos online dos times (os que ainda não têm). Devolve quantos falharam. */
+  async function createOnlineDocs(t) {
+    const res = await Promise.allSettled(t.teams.map((tm) => { VB.ensureTeamKey(tm); return fbCreate(tm.online.key); }));
+    return res.filter((r) => r.status === 'rejected').length;
+  }
+
+  actions.onlineEnable = async () => {
+    if (!confirm('Ativar a inscrição online?\n\nOs técnicos enviam a ficha pelo link direto para este torneio e você aceita aqui. Precisa de internet para enviar e para receber.')) return;
+    const t = T;
+    t.online = { enabled: true, open: true };
+    t.teams.forEach(VB.ensureTeamKey);
+    commit();
+    const fail = await createOnlineDocs(t);
+    toast(fail ? 'Inscrição online ativada, mas sem internet agora: os links passam a funcionar quando você abrir a ficha de cada time com conexão.' : 'Inscrição online ativada. Envie o link de cada time.');
+    refreshInbox();
+  };
+
+  actions.onlineClose = async () => {
+    const pend = pendingOnline().length;
+    if (!confirm(`Encerrar as inscrições online?\n\nOs links deixam de aceitar envios.${pend ? `\n\n⚠ ${pend} ficha(s) recebida(s) ainda não foram aceitas e serão descartadas.` : ''}`)) return;
+    const t = T;
+    const res = await Promise.allSettled(t.teams.filter((tm) => tm.online && tm.online.key).map((tm) => fbDelete(tm.online.key)));
+    if (res.some((r) => r.status === 'rejected')) { toast('Sem internet: não deu para encerrar. Tente de novo com conexão.'); return; }
+    t.online.open = false;
+    inbox.items = {};
+    commit();
+    toast('Inscrições online encerradas.');
+  };
+
+  actions.onlineReopen = async () => {
+    const t = T;
+    const fail = await createOnlineDocs(t);
+    if (fail) { toast('Sem internet: não deu para reabrir. Tente de novo com conexão.'); return; }
+    t.online.open = true;
+    commit();
+    toast('Inscrições online reabertas. Os links enviados voltam a funcionar.');
+    refreshInbox();
+  };
+
+  actions.onlineDisable = () => {
+    T.online = { enabled: false, open: false };
+    commit();
+  };
+
+  actions.inboxRefresh = () => { paintInbox(); refreshInbox(); };
+
+  actions.inboxView = (el) => {
+    const tm = T.teams.find((x) => x.id === el.dataset.id);
+    const it = tm && inbox.items[tm.id];
+    if (!it || !it.sub) return;
+    let reg;
+    try { reg = VB.decodeRegistration(it.sub); } catch (e) { reg = null; }
+    const reject = async () => {
+      tm.online.rev = it.rev;
+      commit();
+      closeModal();
+      fbPut(tm.online.key, null).catch(() => {});
+      toast('Ficha recusada. O técnico pode corrigir e enviar de novo.');
+    };
+    if (!reg) {
+      openModal(`<h2>Ficha de ${esc(tm.name)}</h2><div class="notice warn">A ficha recebida está incompleta ou corrompida.</div>
+        <div class="modal-actions"><button class="btn ghost" data-act="closeModal">Fechar</button><button class="btn danger" data-act="inboxReject">Recusar</button></div>`, () => { actions.inboxReject = reject; });
+      return;
+    }
+    const { players, staff } = cleanRegistration(reg);
+    const checks = VB.rosterCheck(T.roster, players);
+    const hard = checks.filter((x) => x.kind !== 'min').map((x) => x.msg);
+    const soft = checks.filter((x) => x.kind === 'min').map((x) => x.msg)
+      .concat(players.filter((p) => VB.playerEligibility(T, p.birthDate)).map((p) => `${p.name}: ${VB.playerEligibility(T, p.birthDate)}`));
+    if (VB.deadlinePassed(T.roster, (it.at || '').slice(0, 10))) soft.push(`Enviada depois do prazo (${fmtDate(T.roster.deadline)}).`);
+    const diff = VB.rosterDiff(tm.players, players);
+    const changes = tm.players.length ? [
+      diff.added.length ? `<li>➕ Entram: ${esc(diff.added.join(', '))}</li>` : '',
+      diff.removed.length ? `<li>➖ Saem: ${esc(diff.removed.join(', '))}</li>` : '',
+      ...diff.changed.map((x) => `<li>✏️ ${esc(x)}</li>`),
+    ].join('') || '<li>Nenhuma mudança nos jogadores.</li>' : '';
+    openModal(`
+      <h2>Ficha de ${esc(tm.name)}</h2>
+      <p class="small muted" style="margin-top:0">${tm.online.acceptedAt ? '🔄 <b>Atualizada pelo técnico</b> · ' : ''}enviada ${esc(fmtWhen(it.at))}</p>
+      ${changes ? `<h3>O que muda</h3><ul class="small diff-list">${changes}</ul>` : ''}
+      ${hard.length ? `<div class="notice warn small">⛔ ${hard.map(esc).join('<br>')}<br>Recuse e peça a correção ao técnico, ou mude os limites em ⚙ Ajustes → Inscrições.</div>` : ''}
+      ${soft.length ? `<div class="notice warn small">⚠ ${soft.map(esc).join('<br>')}</div>` : ''}
+      <h3>Comissão técnica</h3>
+      <p class="small" style="margin-top:0">${staff.length ? staff.map((x) => `${esc(x.name)} <span class="muted">(${esc(x.role)})</span>`).join(' · ') : '<span class="muted">Ninguém informado.</span>'}</p>
+      <h3>Jogadores <span class="badge">${players.length}</span></h3>
+      <div class="table-wrap"><table class="small inbox-table"><thead><tr><th>Nº</th><th>Nome</th><th>Nasc.</th><th>Posição</th></tr></thead><tbody>
+        ${players.map((p) => `<tr><td>${p.number ?? ''}</td><td>${esc(p.name)}</td><td>${fmtDate(p.birthDate)}</td><td>${esc(p.position)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="modal-actions">
+        <button class="btn ghost" data-act="closeModal">Fechar</button>
+        <button class="btn danger" data-act="inboxReject">Recusar</button>
+        <button class="btn" data-act="inboxAccept" ${hard.length ? 'disabled' : ''}>Aceitar</button>
+      </div>`, () => {
+      actions.inboxReject = () => { if (confirm(`Recusar a ficha de ${tm.name}?`)) reject(); };
+      actions.inboxAccept = () => {
+        if (hard.length) return;
+        tm.players = players;
+        tm.staff = staff;
+        tm.online.rev = it.rev;
+        tm.online.acceptedAt = it.at || new Date().toISOString();
+        commit();
+        fbPut(tm.online.key, null).catch(() => {}); // a ficha sai do servidor
+        showImportedPdf(tm);
+      };
+    });
+  };
 
   function findTeamByName(name, exceptId) {
     const n = name.trim().toLowerCase();
@@ -862,6 +1127,7 @@
   actions.removeTeam = (el) => {
     const tm = T.teams.find((x) => x.id === el.dataset.id);
     if (!tm || !confirm(`Remover "${tm.name}"?`)) return;
+    if (tm.online && tm.online.key) fbDelete(tm.online.key).catch(() => {});
     T.teams = T.teams.filter((x) => x.id !== tm.id);
     commit();
   };
@@ -1022,17 +1288,7 @@
       $('#regErr').innerHTML = `<li>${esc(e.message)}</li>`;
       return;
     }
-    const players = reg.players
-      .filter((p) => p && p.name)
-      .map((p) => ({
-        name: String(p.name).slice(0, 80),
-        number: Number.isInteger(p.number) ? p.number : null,
-        birthDate: /^\d{4}-\d{2}-\d{2}$/.test(p.birthDate || '') ? p.birthDate : '',
-        position: VB.POSITIONS.includes(p.position) ? p.position : '',
-      }));
-    const staff = (Array.isArray(reg.staff) ? reg.staff : (reg.coach ? [{ name: reg.coach, role: 'Técnico' }] : []))
-      .filter((s) => s && s.name)
-      .map((s) => ({ name: String(s.name).slice(0, 80), role: VB.STAFF_ROLES.includes(s.role) ? s.role : 'Técnico' }));
+    const { players, staff } = cleanRegistration(reg);
     const over = VB.rosterCheck(T.roster, players);
     const hard = over.filter((x) => x.kind !== 'min');
     if (hard.length) {
@@ -1056,6 +1312,28 @@
     tm.players = players;
     tm.staff = staff;
     commit();
+    showImportedPdf(tm);
+  };
+
+  /** Dados da ficha recebida, limpos (tamanhos, posições e funções válidas). */
+  function cleanRegistration(reg) {
+    const players = (Array.isArray(reg.players) ? reg.players : [])
+      .filter((p) => p && p.name)
+      .map((p) => ({
+        name: String(p.name).slice(0, 80),
+        number: Number.isInteger(p.number) ? p.number : null,
+        birthDate: /^\d{4}-\d{2}-\d{2}$/.test(p.birthDate || '') ? p.birthDate : '',
+        position: VB.POSITIONS.includes(p.position) ? p.position : '',
+      }));
+    const staff = (Array.isArray(reg.staff) ? reg.staff : (reg.coach ? [{ name: reg.coach, role: 'Técnico' }] : []))
+      .filter((s) => s && s.name)
+      .map((s) => ({ name: String(s.name).slice(0, 80), role: VB.STAFF_ROLES.includes(s.role) ? s.role : 'Técnico' }));
+    return { players, staff };
+  }
+
+  function showImportedPdf(tm) {
+    const players = tm.players;
+    const staff = tm.staff;
     const issues = players.filter((p) => VB.playerEligibility(T, p.birthDate)).length;
     const file = teamPdf(tm, 'importada pela organização');
     openModal(`
@@ -1071,7 +1349,7 @@
       actions.downloadImportedPdf = () => downloadFile(file);
       actions.shareImportedPdf = () => sharePdf(file, `Ficha de inscrição · ${tm.name}`);
     });
-  };
+  }
 
   /** Modal genérico para mostrar um código e enviá-lo (copiar / compartilhar). */
   function showCode(title, intro, code, shareMsg) {
@@ -1101,14 +1379,22 @@
     const tm = T.teams.find((x) => x.id === el.dataset.id);
     if (!tm) return;
     const cat = VB.categoryText(T);
+    const online = VB.onlineOpen(T);
+    if (online && VB.ensureTeamKey(tm)) commit();
     const inv = VB.makeInvite(T, tm);
     const link = VB.inviteUrl(inv, publicBase());
     const code = VB.encodeInvite(inv);
-    const shareMsg = `Ficha de inscrição do time ${tm.name} — ${T.name}.\nAbra o link, preencha a comissão técnica e os jogadores e me envie o código de resposta que aparecer no final (não precisa instalar nada):`;
+    const shareMsg = online
+      ? `Ficha de inscrição do time ${tm.name} — ${T.name}.\nAbra o link, preencha a comissão técnica e os jogadores e toque em "Enviar inscrição" (não precisa instalar nada):`
+      : `Ficha de inscrição do time ${tm.name} — ${T.name}.\nAbra o link, preencha a comissão técnica e os jogadores e me envie o código de resposta que aparecer no final (não precisa instalar nada):`;
     openModal(`
       <h2>Ficha de inscrição para técnicos · ${esc(tm.name)}</h2>
-      <p class="small muted">Envie este <b>link</b> ao técnico. Ele abre a ficha no navegador do celular ou do computador, <b>sem instalar nada</b>, já com o nome do time${cat ? ` e a categoria (${esc(cat)})` : ''}${tm.players.length ? ' e os jogadores já cadastrados' : ''}. No final ele te devolve um código de resposta para colar em <b>Importar ficha preenchida</b>.</p>
+      <p class="small muted">Envie este <b>link</b> ao técnico. Ele abre a ficha no navegador do celular ou do computador, <b>sem instalar nada</b>, já com o nome do time${cat ? ` e a categoria (${esc(cat)})` : ''}${tm.players.length ? ' e os jogadores já cadastrados' : ''}. ${online
+        ? 'No final ele toca em <b>Enviar inscrição</b> e a ficha chega em <b>📥 Fichas recebidas</b> para você aceitar.'
+        : 'No final ele te devolve um código de resposta para colar em <b>Importar ficha preenchida</b>.'}</p>
+      ${online ? '<p class="small" id="onlineStatus" aria-live="polite">⏳ Ativando o envio online deste time…</p>' : ''}
       <textarea readonly class="code-box" id="linkOut" style="min-height:90px">${esc(link)}</textarea>
+      ${online ? '<p class="small muted">Este link é a chave do time: só quem tiver o link consegue enviar a ficha. Se ele cair em mãos erradas, <a href="#" data-act="newTeamLink">gere um novo link</a> (o antigo para de funcionar).</p>' : ''}
       <div class="modal-actions">
         <button class="btn ghost" data-act="closeModal">Fechar</button>
         <button class="btn secondary" data-act="copyFormLink">Copiar link</button>
@@ -1125,6 +1411,24 @@
       </details>`, () => {
       $('#linkOut').addEventListener('focus', (e) => e.target.select());
       $('#codeOut').addEventListener('focus', (e) => e.target.select());
+      if (online) {
+        fbCreate(tm.online.key).then(() => {
+          const st = $('#onlineStatus');
+          if (st) st.innerHTML = '✅ Envio online ativo para este time.';
+        }).catch((e) => {
+          const st = $('#onlineStatus');
+          if (st) st.innerHTML = `⚠ ${e.kind === 'offline' ? 'Sem internet agora' : esc(e.message)}: o link abre a ficha, mas o envio online só funciona depois que você abrir esta tela com conexão. Até lá o técnico pode mandar o código de resposta.`;
+        });
+        actions.newTeamLink = async () => {
+          if (!confirm(`Gerar um novo link para ${tm.name}?\n\nO link antigo para de funcionar; envie o novo ao técnico.`)) return;
+          const old = tm.online.key;
+          try { await fbDelete(old); } catch (e) { toast('Sem internet: não deu para desativar o link antigo. Tente de novo com conexão.'); return; }
+          tm.online = { key: VB.newKey(), rev: tm.online.rev, acceptedAt: tm.online.acceptedAt };
+          commit();
+          actions.teamForm(el);
+          toast('Novo link gerado. O antigo não funciona mais.');
+        };
+      }
       actions.copyFormLink = () => copyText(link, 'Link copiado!');
       actions.shareFormLink = () => shareText(`${shareMsg}\n\n${link}`, `Ficha de inscrição · ${tm.name}`);
       actions.copyCode = () => copyText(code, 'Código copiado!');
@@ -1795,22 +2099,34 @@
         <h2>${invite ? `Ficha de inscrição · ${esc(invite.team)}` : 'Ficha em branco'}</h2>
         ${invite ? `<p style="margin:.2rem 0"><b>Torneio:</b> ${esc(invite.tname)}${invite.cat ? ` · <span class="badge warn">${esc(invite.cat)}</span>` : ''}</p>` : ''}
         ${invite && invite.lim && invite.lim.deadline ? `<div class="notice ${VB.deadlinePassed(invite.lim, todayIso()) ? 'warn' : 'info'} small">${VB.deadlinePassed(invite.lim, todayIso()) ? '⚠ O prazo das inscrições terminou em' : 'Inscrições até'} <b>${fmtDate(invite.lim.deadline)}</b>.</div>` : ''}
-        <p class="muted small">Preencha a comissão técnica e os jogadores. No final, toque em <b>Gerar código de resposta</b> e envie o código para a organização do torneio. Funciona sem internet e o rascunho fica salvo neste aparelho.</p>
+        ${invite && invite.k ? `<p class="muted small">Preencha a comissão técnica e os jogadores e toque em <b>Enviar inscrição</b>: a ficha vai direto para a organização, que confere e confirma. <b>Para enviar é preciso internet</b>; o rascunho fica salvo neste aparelho enquanto você preenche.</p>`
+        : `<p class="muted small">Preencha a comissão técnica e os jogadores. No final, toque em <b>Gerar código de resposta</b> e envie o código para a organização do torneio. Funciona sem internet e o rascunho fica salvo neste aparelho.</p>`}
         <form id="fReg">
           <div class="field"><label for="r-team">Nome do time</label><input id="r-team" required value="${esc(team)}" ${invite ? 'readonly' : ''}></div>
           ${rosterHtml(d.staff || (d.coach ? [{ name: d.coach, role: 'Técnico' }] : []), players, invite ? invite.minYear : null, invite && invite.lim)}
           <ul class="errors" id="rErr"></ul>
-          <div class="row" style="margin-top:1rem"><button class="btn accent">Gerar código de resposta</button><span class="spacer"></span><button type="button" class="btn ghost small" data-act="clearDraft">Limpar ficha</button></div>
+          <div class="row" style="margin-top:1rem">
+            ${invite && invite.k ? '<button class="btn accent" id="regSendBtn">📤 Enviar inscrição</button><button type="button" class="btn ghost small" data-act="regCodeOnly">Sem internet? Gerar código</button>'
+              : '<button class="btn accent">Gerar código de resposta</button>'}
+            <span class="spacer"></span><button type="button" class="btn ghost small" data-act="clearDraft">Limpar ficha</button></div>
         </form>
       </div>
       <div class="card hidden" id="regOut">
-        <h3>Código de resposta</h3>
-        <textarea readonly class="code-box" id="regCode"></textarea>
-        <div class="row" style="margin-top:.5rem">
-          <button class="btn" data-act="shareReg">Enviar</button>
-          <button class="btn secondary" data-act="copyReg">Copiar</button>
+        <div id="regSent" class="hidden">
+          <h3>✅ Inscrição enviada!</h3>
+          <p class="small" id="regSentMsg"></p>
+          <p class="small muted">Precisa corrigir algo? Altere a ficha acima e toque em <b>Enviar inscrição</b> de novo: a organização recebe a versão atualizada para confirmar.</p>
         </div>
-        <p class="small muted">Envie o texto inteiro à organização. Ela cola em <b>Times → Importar ficha preenchida</b>.</p>
+        <div id="regCodeWrap">
+          <div id="regCodeMsg"></div>
+          <h3>Código de resposta</h3>
+          <textarea readonly class="code-box" id="regCode"></textarea>
+          <div class="row" style="margin-top:.5rem">
+            <button class="btn" data-act="shareReg">Enviar</button>
+            <button class="btn secondary" data-act="copyReg">Copiar</button>
+          </div>
+          <p class="small muted">Envie o texto inteiro à organização. Ela cola em <b>Times → Importar ficha preenchida</b>.</p>
+        </div>
         <h3 style="margin-top:1rem">Ficha em PDF</h3>
         <p class="small muted">Guarde uma cópia da inscrição em PDF (dá para imprimir e assinar).</p>
         <div class="row">
@@ -1832,6 +2148,7 @@
     }
   };
 
+  let forceCode = false; // "Sem internet? Gerar código": não tenta o envio online
   function mountRegistration() {
     const f = $('#fReg');
     if (!f) return;
@@ -1845,6 +2162,8 @@
     f.addEventListener('change', saveDraft);
     f.addEventListener('submit', (e) => {
       e.preventDefault();
+      const codeOnly = forceCode;
+      forceCode = false;
       const c = collect();
       const errors = c.errors.slice();
       if (!c.players.length) errors.push('Inclua pelo menos um jogador.');
@@ -1868,10 +2187,33 @@
       });
       $('#shareRegPdfBtn').classList.toggle('hidden', !canShareFile(lastRegPdf()));
       $('#regCode').value = code;
-      $('#regOut').classList.remove('hidden');
-      $('#regOut').scrollIntoView({ behavior: 'smooth' });
+      const show = (sent, msg) => {
+        $('#regSent').classList.toggle('hidden', !sent);
+        $('#regCodeWrap').classList.toggle('hidden', sent);
+        $('#regCodeMsg').innerHTML = msg ? `<div class="notice warn small">${msg}</div>` : '';
+        $('#regOut').classList.remove('hidden');
+        $('#regOut').scrollIntoView({ behavior: 'smooth' });
+      };
+      if (!invite || !invite.k || codeOnly) { show(false, ''); return; }
+      const btn = $('#regSendBtn');
+      btn.disabled = true;
+      btn.textContent = 'Enviando…';
+      fbPut(invite.k, code, VB.newKey().slice(0, 12), new Date().toISOString()).then(() => {
+        $('#regSentMsg').textContent = `A ficha de ${c.team} chegou à organização em ${fmtWhen(new Date().toISOString())}. Ela vai conferir e confirmar a inscrição.`;
+        show(true, '');
+      }).catch((e) => {
+        const why = e.kind === 'offline' ? 'Sem internet agora. Tente enviar de novo quando tiver conexão, ou mande o código abaixo à organização (WhatsApp, SMS...).'
+          : e.kind === 'closed' ? 'As inscrições online deste time foram encerradas ou o link foi trocado. Mande o código abaixo à organização ou peça um novo link.'
+            : `${esc(e.message)} Se preferir, mande o código abaixo à organização.`;
+        show(false, why);
+      }).finally(() => {
+        btn.disabled = false;
+        btn.textContent = '📤 Enviar inscrição';
+      });
     });
   }
+
+  actions.regCodeOnly = () => { forceCode = true; $('#fReg').requestSubmit(); };
 
   let lastRegPdf = null;
   actions.downloadRegPdf = () => { if (lastRegPdf) downloadFile(lastRegPdf()); };

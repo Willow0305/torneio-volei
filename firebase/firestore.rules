@@ -1,0 +1,46 @@
+rules_version = '2';
+
+// G-Torneio: inscrição online.
+//
+// Cada time tem uma chave aleatória longa (192 bits) que só existe no link enviado ao técnico
+// e no torneio do anfitrião. O documento fichas/{chave} guarda, no máximo, a última ficha
+// enviada (o mesmo código VOLEI1 do modo sem internet), à espera do aceite do anfitrião.
+//
+// - Sem a chave não se lê, não se lista e não se altera nada.
+// - Ninguém lista a coleção (não há como descobrir chaves).
+// - O documento só é criado vazio (pelo anfitrião). Se o anfitrião apagou o documento
+//   (inscrições encerradas ou link trocado), o técnico não consegue mais enviar.
+// - A ficha é texto com formato e tamanho limitados; o app do anfitrião confere tudo de novo
+//   (limites, categoria) antes de aceitar.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /fichas/{key} {
+      function okKey() {
+        return key.matches('^[A-Za-z0-9_-]{32,64}$');
+      }
+      function okShape(d) {
+        return d.keys().hasOnly(['v', 'sub', 'rev', 'at'])
+          && d.keys().hasAll(['v', 'sub', 'rev', 'at'])
+          && d.v == 1
+          && d.rev is string && d.rev.size() <= 40
+          && d.at is string && d.at.size() <= 40;
+      }
+      function okSub(d) {
+        return d.sub == null
+          || (d.sub is string && d.sub.size() <= 30000 && d.sub.matches('^VOLEI1:[A-Za-z0-9+/=]+$'));
+      }
+
+      allow get: if okKey();
+      allow list: if false;
+      allow create: if okKey() && okShape(request.resource.data) && request.resource.data.sub == null;
+      allow update: if okKey() && okShape(request.resource.data) && okSub(request.resource.data);
+      allow delete: if okKey();
+    }
+
+    // Todo o resto fica fechado.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

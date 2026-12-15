@@ -306,3 +306,10 @@ body.has-savebar main { padding-bottom: 7rem; }
 .roadmap .next a { border-color: var(--blue-2); box-shadow: 0 0 0 1px var(--blue-2) inset; }
 .roadmap .muted { font-size: .78rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* inscrição online */
+.diff-list { margin: 0 0 .6rem; padding-left: 1.1rem; }
+.inbox-table { width: 100%; border-collapse: collapse; }
+.inbox-table th, .inbox-table td { text-align: left; padding: .3rem .4rem; border-bottom: 1px solid var(--line); }
+.inbox-table td:nth-child(2) { overflow-wrap: anywhere; }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }

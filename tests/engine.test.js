@@ -349,3 +349,28 @@ test('roteiro do torneio acompanha o andamento', () => {
   assert.equal(s.games, false);
   assert.match(VB.nextSteps(t).find((x) => x.key === 'games').detail, /^0\/\d+ lançados$/);
 });
+
+test('inscrição online: chave do time e link', () => {
+  const t = makeTournament(2);
+  const tm = t.teams[0];
+  assert.equal(VB.ensureTeamKey(tm), true);
+  assert.match(tm.online.key, /^[A-Za-z0-9_-]{32}$/);
+  assert.equal(VB.ensureTeamKey(tm), false);
+  assert.notEqual(VB.newKey(), VB.newKey());
+  // sem inscrição online aberta, o link não leva a chave
+  assert.equal(VB.makeInvite(t, tm).k, undefined);
+  t.online = { enabled: true, open: true };
+  assert.equal(VB.decodeInvite(VB.encodeInvite(VB.makeInvite(t, tm))).k, tm.online.key);
+  t.online.open = false;
+  assert.equal(VB.makeInvite(t, tm).k, undefined);
+});
+
+test('diferenças entre o elenco atual e a ficha recebida', () => {
+  const d = VB.rosterDiff(
+    [{ name: 'Ana', number: 1, position: 'Central' }, { name: 'Bia', number: 2 }],
+    [{ name: 'ana', number: 7, position: 'Central' }, { name: 'Cris', number: 3 }],
+  );
+  assert.deepEqual(d.added, ['Cris']);
+  assert.deepEqual(d.removed, ['Bia']);
+  assert.deepEqual(d.changed, ['ana: camisa 1 → 7']);
+});

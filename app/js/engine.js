@@ -817,7 +817,52 @@
       staff: team.staff || [],
       players: team.players || [],
       lim: normalizeLimits(t.roster),
+      // chave do envio online (só quando a inscrição online está ativa e aberta)
+      k: onlineOpen(t) && team.online && team.online.key ? team.online.key : undefined,
     };
+  }
+
+  // ---------- inscrição online ----------
+  /** Chave aleatória de 192 bits (32 caracteres), impossível de adivinhar. */
+  function newKey() {
+    const bytes = new Uint8Array(24);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(bytes);
+    else require('crypto').randomFillSync(bytes);
+    return bytesToB64Url(bytes);
+  }
+
+  function onlineOpen(t) {
+    return !!(t.online && t.online.enabled && t.online.open);
+  }
+
+  /** Garante a chave online do time; devolve true se criou uma nova. */
+  function ensureTeamKey(team) {
+    if (team.online && team.online.key) return false;
+    team.online = { key: newKey(), rev: '', acceptedAt: '' };
+    return true;
+  }
+
+  /**
+   * Compara o elenco atual com o da ficha recebida.
+   * Devolve { added: [nomes], removed: [nomes], changed: [textos] } (por nome, sem diferenciar maiúsculas).
+   */
+  function rosterDiff(before, after) {
+    const key = (p) => String(p.name || '').trim().toLowerCase();
+    const a = new Map((before || []).map((p) => [key(p), p]));
+    const b = new Map((after || []).map((p) => [key(p), p]));
+    const out = { added: [], removed: [], changed: [] };
+    b.forEach((p, k) => { if (!a.has(k)) out.added.push(p.name); });
+    a.forEach((p, k) => { if (!b.has(k)) out.removed.push(p.name); });
+    b.forEach((p, k) => {
+      const o = a.get(k);
+      if (!o) return;
+      const d = [];
+      if ((o.number ?? null) !== (p.number ?? null)) d.push(`camisa ${o.number ?? '–'} → ${p.number ?? '–'}`);
+      if ((o.position || '') !== (p.position || '')) d.push(`posição ${o.position || '–'} → ${p.position || '–'}`);
+      if ((o.birthDate || '') !== (p.birthDate || '')) d.push('data de nascimento');
+      if (d.length) out.changed.push(`${p.name}: ${d.join(', ')}`);
+    });
+    return out;
   }
 
   const INVITE_PREFIX = 'FICHA1:';
@@ -931,6 +976,7 @@
   }
 
   const api = {
+    newKey, onlineOpen, ensureTeamKey, rosterDiff,
     GENDERS, normalizeLimits, rosterCheck, limitsText, deadlinePassed, nextSteps,
     STAFF_ROLES, criteriaOrder, criteriaLabel, migrate, categoryRefYear, minBirthYear, categoryText,
     playerEligibility, eligibilityByYear, stageOf, setsToWinFor, rulesFor, summary, setsLabel, makeInvite, encodeInvite, decodeInvite, inviteBody, inviteUrl, PUBLIC_URL, packTournament, unpackTournament,
