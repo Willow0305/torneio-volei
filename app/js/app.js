@@ -549,22 +549,15 @@
         </div>
         <div class="field" style="max-width:260px"><label for="wz-dl">Prazo das inscrições (opcional)</label><input id="wz-dl" type="date" value="${esc(r.deadline)}"><div class="hint">Aparece na ficha do técnico.</div></div>`;
       case 3: return `
-        <div class="field"><label>Formato</label>
+        <div class="field"><label>Tipo de disputa</label>
           <div class="choice">
             ${radio('wzf', 'rr', 'Todos contra todos', 'Tabela única; quem somar mais vence.', wz.fmt === 'rr')}
             ${radio('wzf', 'groups', 'Chaves + mata-mata', 'Sorteio em chaves; os melhores avançam.', wz.fmt === 'groups')}
             ${radio('wzf', 'ko', 'Mata-mata', 'Eliminatória simples desde o início.', wz.fmt === 'ko')}
           </div></div>
-        <div id="wz-groups" class="${wz.fmt === 'groups' ? '' : 'hidden'}">
-          <div class="fields-3">
-            <div class="field"><label for="wz-ng">Número de chaves</label><input id="wz-ng" type="number" min="2" max="16" value="${Math.max(2, f.numGroups)}"></div>
-            <div class="field"><label for="wz-qg">Classificados por chave</label><input id="wz-qg" type="number" min="1" max="16" value="${f.qualifyPerGroup}"></div>
-            <div class="field"><label for="wz-ex">Melhores entre os de fora</label><input id="wz-ex" type="number" min="0" max="16" value="${f.extraQualifiers}"><div class="hint">Ex.: o melhor 3º colocado.</div></div>
-          </div>
-        </div>
         <label class="check ${wz.fmt === 'rr' ? '' : 'hidden'}" id="wz-dr-l"><input type="checkbox" id="wz-dr" ${s.doubleRound ? 'checked' : ''}> Turno e returno (cada confronto acontece 2 vezes)</label>
         <label class="check ${wz.fmt === 'rr' ? 'hidden' : ''}" id="wz-3p-l"><input type="checkbox" id="wz-3p" ${f.thirdPlace ? 'checked' : ''}> Disputa de 3º lugar</label>
-        <p class="small muted">Tudo isso pode ser ajustado até o sorteio, quando você já souber quantos times vieram.</p>`;
+        <p class="small muted">O número de chaves e quantos times se classificam são definidos na aba <b>Chaves</b>, antes do sorteio, quando você já souber quantos times se inscreveram.</p>`;
       case 4: return `
         <div class="fields-3">
           <div class="field"><label for="wz-sets">${wz.fmt === 'ko' ? 'Partidas' : 'Partidas (chaves)'}</label><select id="wz-sets">${setOpts(s.setsToWin)}</select></div>
@@ -593,7 +586,7 @@
       ['Torneio', [esc(t.name), fmtDate(t.date), esc(t.place)].filter(Boolean).join(' · '), 0],
       ['Categoria', esc(VB.categoryText(t)) || 'Adulto / livre', 1],
       ['Inscrições', [esc(VB.limitsText(t.roster)) || 'sem limites', t.roster.deadline ? `até ${fmtDate(t.roster.deadline)}` : ''].filter(Boolean).join(' · '), 2],
-      ['Formato', fmtTxt + (wz.fmt === 'groups' ? ` · ${f.numGroups} chaves, ${f.qualifyPerGroup} por chave${f.extraQualifiers ? ` + ${f.extraQualifiers} de fora` : ''}` : '')
+      ['Formato', fmtTxt + (wz.fmt === 'groups' ? ' · chaves definidas antes do sorteio' : '')
         + (wz.fmt === 'rr' ? (s.doubleRound ? ' · turno e returno' : '') : (f.thirdPlace ? ' · com 3º lugar' : '')), 3],
       ['Partidas', VB.setsLabel(s.setsToWin) + (wz.fmt === 'rr' ? '' : ` · semifinais: ${setTxt(s.stageSets.semi)} · final: ${setTxt(s.stageSets.final)}`)
         + ` · ${s.setPoints} pontos (tie-break ${s.tiebreakPoints})`, 4],
@@ -637,9 +630,7 @@
         const f = t.format;
         if (wz.fmt === 'rr') Object.assign(f, { type: 'groups', numGroups: 1, knockout: false });
         else if (wz.fmt === 'ko') Object.assign(f, { type: 'knockout', knockout: true });
-        else {
-          Object.assign(f, { type: 'groups', knockout: true, numGroups: Math.max(2, numOr('#wz-ng', 2)), qualifyPerGroup: Math.max(1, numOr('#wz-qg', 2)), extraQualifiers: Math.max(0, numOr('#wz-ex', 0)) });
-        }
+        else Object.assign(f, { type: 'groups', knockout: true, numGroups: Math.max(2, f.numGroups) });
         if (wz.fmt === 'rr') t.settings.doubleRound = $('#wz-dr').checked;
         else f.thirdPlace = $('#wz-3p').checked;
         break;
@@ -678,7 +669,6 @@
       const first = $('input:not([type=radio]):not([type=checkbox]), select', f);
       if (first && wz.step < last) first.focus();
       $$('input[name=wzf]', f).forEach((el) => el.addEventListener('change', () => {
-        $('#wz-groups').classList.toggle('hidden', el.value !== 'groups');
         $('#wz-dr-l').classList.toggle('hidden', el.value !== 'rr');
         $('#wz-3p-l').classList.toggle('hidden', el.value === 'rr');
       }));
