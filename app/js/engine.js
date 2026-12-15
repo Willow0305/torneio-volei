@@ -771,6 +771,15 @@
     throw new Error('Código da ficha de inscrição inválido ou incompleto.');
   }
 
+  /** Endereço público do app (GitHub Pages), usado nos links de ficha. */
+  const PUBLIC_URL = 'https://willow0305.github.io/torneio-volei/';
+
+  /** Link que abre a ficha do time direto no navegador, sem instalar nada. */
+  function inviteUrl(obj, base) {
+    const root = String(base || PUBLIC_URL).replace(/#.*$/, '').replace(/index\.html$/, '');
+    return root + '#/inscricao/' + toB64Url(JSON.stringify(obj));
+  }
+
   // ---------- torneio inteiro por código (PC <-> celular, sem internet) ----------
   const T_PREFIX = 'TORNEIO1:'; // compactado (deflate)
   const T_PREFIX_RAW = 'TORNEIO0:'; // sem compactação (aparelhos antigos)
@@ -830,7 +839,7 @@
 
   const api = {
     STAFF_ROLES, criteriaOrder, criteriaLabel, migrate, categoryRefYear, minBirthYear, categoryText,
-    playerEligibility, eligibilityByYear, stageOf, setsToWinFor, rulesFor, summary, setsLabel, makeInvite, encodeInvite, decodeInvite, inviteBody, packTournament, unpackTournament,
+    playerEligibility, eligibilityByYear, stageOf, setsToWinFor, rulesFor, summary, setsLabel, makeInvite, encodeInvite, decodeInvite, inviteBody, inviteUrl, PUBLIC_URL, packTournament, unpackTournament,
     uid, shuffle, ratio, POSITIONS, CRITERIA, CRITERIA_PRESETS, CROSS_ORDER, CROSS_LABELS, crossOrder,
     newTournament, newTeam, newMatch, maxSets, isTiebreakSet, validateSet, matchSummary, matchPoints,
     computeStats, rankTeams, roundRobin, drawGroups, buildGroupMatches, hasResults, startGroups, moveTeam,

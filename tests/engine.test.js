@@ -217,6 +217,15 @@ test('convite de time ida e volta', () => {
   assert.throws(() => VB.decodeInvite('###'));
 });
 
+test('link da ficha abre no site e decodifica', () => {
+  const t = makeTournament(2);
+  const inv = VB.makeInvite(t, t.teams[0]);
+  const url = VB.inviteUrl(inv);
+  assert.ok(url.startsWith(VB.PUBLIC_URL + '#/inscricao/'));
+  assert.equal(VB.decodeInvite(url.split('#/inscricao/')[1]).teamId, t.teams[0].id);
+  assert.equal(VB.inviteUrl(inv, 'https://x.test/app/index.html#/t/1/times').split('#')[0], 'https://x.test/app/');
+});
+
 test('torneio inteiro por código (compactado) ida e volta', async () => {
   const t = makeTournament(16, { numGroups: 4 });
   t.teams.forEach((tm) => { for (let i = 1; i <= 12; i++) tm.players.push({ name: 'Jogador ' + i, number: i, birthDate: '2010-01-01', position: 'Central' }); });

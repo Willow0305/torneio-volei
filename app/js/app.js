@@ -637,10 +637,9 @@
       </div>
       <div class="card flat">
         <h3>Ficha de inscrição para técnicos</h3>
-        <p class="small muted">Tudo funciona sem internet, por códigos de texto:</p>
         <ol class="small muted" style="margin-top:0;padding-left:1.2rem">
-          <li>Toque em <b>📝 Ficha de inscrição</b> no time e envie o código ao técnico (WhatsApp, SMS, Bluetooth...).</li>
-          <li>O técnico abre o app no celular dele, em <b>Ficha de inscrição para técnicos</b>, cola o código, preenche comissão técnica e jogadores e gera o <b>código de resposta</b>.</li>
+          <li>Toque em <b>📝 Ficha de inscrição</b> no time e envie o <b>link</b> ao técnico (WhatsApp, SMS, e-mail...). Sem internet, dá para enviar como código.</li>
+          <li>O técnico abre o link no navegador, <b>sem instalar nada</b>, preenche comissão técnica e jogadores e gera o <b>código de resposta</b>.</li>
           <li>Você cola o código de resposta em <b>Importar ficha preenchida</b>.</li>
           <li>Para deixar registrado, toque em <b>📄 PDF</b> no time: sai a ficha com comissão técnica, jogadores e campos de assinatura.</li>
         </ol>
@@ -889,16 +888,45 @@
     });
   }
 
+  /** Base dos links de ficha: o próprio site quando o app roda publicado; senão, o GitHub Pages. */
+  function publicBase() {
+    const local = /^(localhost|127\.|192\.168\.|10\.|\[::1\])/.test(location.hostname);
+    return location.protocol === 'https:' && !local ? location.href : VB.PUBLIC_URL;
+  }
+
   actions.teamForm = (el) => {
     const tm = T.teams.find((x) => x.id === el.dataset.id);
     if (!tm) return;
     const cat = VB.categoryText(T);
-    showCode(
-      `Ficha de inscrição para técnicos · ${esc(tm.name)}`,
-      `Envie este código ao técnico. No app dele, em <b>Ficha de inscrição para técnicos</b>, ele cola o código e a ficha abre com o nome do time${cat ? ` e a categoria (${esc(cat)})` : ''}${tm.players.length ? ' e os jogadores já cadastrados' : ''}. Depois ele te devolve um código de resposta para colar em <b>Importar ficha preenchida</b>.`,
-      VB.encodeInvite(VB.makeInvite(T, tm)),
-      `Ficha de inscrição do time ${tm.name} — ${T.name}. Abra o app G-Torneio > Ficha de inscrição para técnicos e cole o código abaixo:`,
-    );
+    const inv = VB.makeInvite(T, tm);
+    const link = VB.inviteUrl(inv, publicBase());
+    const code = VB.encodeInvite(inv);
+    const shareMsg = `Ficha de inscrição do time ${tm.name} — ${T.name}.\nAbra o link, preencha a comissão técnica e os jogadores e me envie o código de resposta que aparecer no final (não precisa instalar nada):`;
+    openModal(`
+      <h2>Ficha de inscrição para técnicos · ${esc(tm.name)}</h2>
+      <p class="small muted">Envie este <b>link</b> ao técnico. Ele abre a ficha no navegador do celular ou do computador, <b>sem instalar nada</b>, já com o nome do time${cat ? ` e a categoria (${esc(cat)})` : ''}${tm.players.length ? ' e os jogadores já cadastrados' : ''}. No final ele te devolve um código de resposta para colar em <b>Importar ficha preenchida</b>.</p>
+      <textarea readonly class="code-box" id="linkOut" style="min-height:90px">${esc(link)}</textarea>
+      <div class="modal-actions">
+        <button class="btn ghost" data-act="closeModal">Fechar</button>
+        <button class="btn secondary" data-act="copyFormLink">Copiar link</button>
+        <button class="btn" data-act="shareFormLink">Enviar link</button>
+      </div>
+      <details style="margin-top:1rem">
+        <summary class="small">Sem internet? Enviar como código</summary>
+        <p class="small muted">Se o técnico já tem o app instalado e está sem internet, envie o código: em <b>Ficha de inscrição para técnicos</b> ele cola e a ficha abre.</p>
+        <textarea readonly class="code-box" id="codeOut" style="min-height:90px">${esc(code)}</textarea>
+        <div class="row" style="margin-top:.5rem">
+          <button class="btn secondary small" data-act="copyCode">Copiar código</button>
+          <button class="btn small" data-act="shareCode">Enviar código</button>
+        </div>
+      </details>`, () => {
+      $('#linkOut').addEventListener('focus', (e) => e.target.select());
+      $('#codeOut').addEventListener('focus', (e) => e.target.select());
+      actions.copyFormLink = () => copyText(link, 'Link copiado!');
+      actions.shareFormLink = () => shareText(`${shareMsg}\n\n${link}`, `Ficha de inscrição · ${tm.name}`);
+      actions.copyCode = () => copyText(code, 'Código copiado!');
+      actions.shareCode = () => shareText(`Ficha de inscrição do time ${tm.name} — ${T.name}. Abra o app G-Torneio > Ficha de inscrição para técnicos e cole o código abaixo:\n\n${code}`, `Ficha de inscrição · ${tm.name}`);
+    });
   };
 
   // ---------- sorteio / chaves ----------
