@@ -127,7 +127,9 @@
         // sets para vencer em cada fase do mata-mata; 0 = igual à fase anterior
         stageSets: { ko: 0, semi: 0, final: 0 },
       },
-      category: { label: '', ageLimit: 0, refYear: 0 },
+      category: { label: '', ageLimit: 0, refYear: 0, gender: '' },
+      // limites de inscrição por time (null = sem limite) e prazo (AAAA-MM-DD, opcional)
+      roster: { maxPlayers: 14, maxLiberos: 2, minPlayers: 6, deadline: '' },
       format: {
         type: 'groups', // 'groups' (todos contra todos = 1 chave) | 'knockout'
         numGroups: 2,
@@ -163,6 +165,10 @@
     });
     if (!Array.isArray(t.settings.customOrder)) t.settings.customOrder = criteriaOrder(t.settings).slice();
     t.category = Object.assign({}, base.category, t.category || {});
+    if (!GENDERS[t.category.gender]) t.category.gender = '';
+    // Torneios de versões anteriores não tinham limites: continuam sem limite.
+    t.roster = Object.assign({ maxPlayers: null, maxLiberos: null, minPlayers: null, deadline: '' }, t.roster || {});
+    t.roster = normalizeLimits(t.roster);
     (t.teams || []).forEach((tm) => {
       if (!Array.isArray(tm.staff)) tm.staff = tm.coach ? [{ name: tm.coach, role: 'Técnico' }] : [];
       delete tm.coach;
@@ -172,6 +178,67 @@
       });
     });
     return t;
+  }
+
+  // ---------- naipe e limites de inscrição ----------
+  const GENDERS = { '': 'Não definido', M: 'Masculino', F: 'Feminino', X: 'Misto' };
+
+  function limitValue(v) {
+    if (v === null || v === undefined || v === '') return null;
+    const n = parseInt(v, 10);
+    return Number.isInteger(n) && n >= 0 && n <= 99 ? n : null;
+  }
+
+  /** Limites com valores válidos (número inteiro 0–99 ou null = sem limite). */
+  function normalizeLimits(l) {
+    l = l || {};
+    return {
+      maxPlayers: limitValue(l.maxPlayers),
+      maxLiberos: limitValue(l.maxLiberos),
+      minPlayers: limitValue(l.minPlayers),
+      deadline: /^\d{4}-\d{2}-\d{2}$/.test(l.deadline || '') ? l.deadline : '',
+    };
+  }
+
+  /**
+   * Confere a lista de jogadores com os limites do torneio.
+   * Devolve [{ kind: 'max' | 'libero' | 'min', msg }]; lista vazia = dentro dos limites.
+   */
+  function rosterCheck(limits, players) {
+    const l = normalizeLimits(limits);
+    const list = (players || []).filter((p) => p && p.name);
+    const lib = list.filter((p) => p.position === 'Líbero').length;
+    const out = [];
+    if (l.maxPlayers !== null && list.length > l.maxPlayers) {
+      out.push({ kind: 'max', msg: `São ${list.length} jogadores; o máximo do torneio é ${l.maxPlayers}.` });
+    }
+    if (l.maxLiberos !== null && lib > l.maxLiberos) {
+      out.push({ kind: 'libero', msg: l.maxLiberos === 0
+        ? `Este torneio não permite líbero (há ${lib}).`
+        : `São ${lib} líberos; o máximo do torneio é ${l.maxLiberos}.` });
+    }
+    if (l.minPlayers !== null && list.length < l.minPlayers) {
+      out.push({ kind: 'min', msg: `São ${list.length} jogadores; o mínimo do torneio é ${l.minPlayers}.` });
+    }
+    return out;
+  }
+
+  /** Texto curto dos limites, para mostrar na ficha e nos ajustes. */
+  function limitsText(limits) {
+    const l = normalizeLimits(limits);
+    const parts = [];
+    if (l.minPlayers !== null && l.maxPlayers !== null) parts.push(`de ${l.minPlayers} a ${l.maxPlayers} jogadores`);
+    else if (l.maxPlayers !== null) parts.push(`até ${l.maxPlayers} jogadores`);
+    else if (l.minPlayers !== null) parts.push(`pelo menos ${l.minPlayers} jogadores`);
+    if (l.maxLiberos === 0) parts.push('sem líbero');
+    else if (l.maxLiberos !== null) parts.push(`no máximo ${l.maxLiberos} ${l.maxLiberos === 1 ? 'líbero' : 'líberos'}`);
+    return parts.join(', ');
+  }
+
+  /** O prazo de inscrição já passou? (hoje no formato AAAA-MM-DD) */
+  function deadlinePassed(limits, today) {
+    const d = normalizeLimits(limits).deadline;
+    return !!d && String(today) > d;
   }
 
   // ---------- categoria por idade ----------
@@ -196,7 +263,9 @@
     const c = t.category || {};
     const y = minBirthYear(t);
     const parts = [];
-    if (c.label) parts.push(c.label);
+    const g = c.gender ? GENDERS[c.gender] : '';
+    const label = [c.label, g && !String(c.label || '').toLowerCase().includes(g.toLowerCase()) ? g : ''].filter(Boolean).join(' ');
+    if (label) parts.push(label);
     if (y) parts.push(`nascidos em ${y} ou depois`);
     return parts.join(' · ');
   }
@@ -747,6 +816,7 @@
       minYear: minBirthYear(t),
       staff: team.staff || [],
       players: team.players || [],
+      lim: normalizeLimits(t.roster),
     };
   }
 
@@ -837,7 +907,31 @@
     return migrate(t);
   }
 
+  // ---------- roteiro do torneio ----------
+  /**
+   * Próximos passos do anfitrião: [{ key, label, detail, done, tab }].
+   * minPlayers define quando a ficha de um time conta como preenchida.
+   */
+  function nextSteps(t) {
+    const n = t.teams.length;
+    const min = Math.max(1, normalizeLimits(t.roster).minPlayers || 1);
+    const filled = t.teams.filter((tm) => (tm.players || []).length >= min).length;
+    const real = t.matches.filter((m) => !m.bye);
+    const played = real.filter((m) => summary(t, m).finished).length;
+    const total = real.length;
+    const drawn = t.phase !== 'setup';
+    const ended = !!(t.bracket && podium(t)) || (drawn && !t.format.knockout && t.format.type !== 'knockout' && total > 0 && played === total);
+    return [
+      { key: 'config', label: 'Configurado', detail: '', done: true, tab: 'ajustes' },
+      { key: 'teams', label: 'Times', detail: `${n} ${n === 1 ? 'cadastrado' : 'cadastrados'}`, done: n >= 2, tab: 'times' },
+      { key: 'forms', label: 'Fichas', detail: `${filled}/${n} preenchidas`, done: n > 0 && filled === n, tab: 'times' },
+      { key: 'draw', label: 'Sorteio', detail: drawn ? 'feito' : 'pendente', done: drawn, tab: 'chaves' },
+      { key: 'games', label: 'Jogos', detail: `${played}/${total} lançados`, done: ended, tab: 'jogos' },
+    ];
+  }
+
   const api = {
+    GENDERS, normalizeLimits, rosterCheck, limitsText, deadlinePassed, nextSteps,
     STAFF_ROLES, criteriaOrder, criteriaLabel, migrate, categoryRefYear, minBirthYear, categoryText,
     playerEligibility, eligibilityByYear, stageOf, setsToWinFor, rulesFor, summary, setsLabel, makeInvite, encodeInvite, decodeInvite, inviteBody, inviteUrl, PUBLIC_URL, packTournament, unpackTournament,
     uid, shuffle, ratio, POSITIONS, CRITERIA, CRITERIA_PRESETS, CROSS_ORDER, CROSS_LABELS, crossOrder,

@@ -284,3 +284,68 @@ test('melhores de fora seguem os critérios escolhidos, por jogo', () => {
   assert.equal(rB.pointDiff, 20);
   assert.equal(q.extras[0].id, starB); // por jogo, o time da chave menor é melhor
 });
+
+test('limites de inscrição: máximo, líberos e mínimo', () => {
+  const lim = { maxPlayers: 3, maxLiberos: 1, minPlayers: 2 };
+  const p = (name, position = '') => ({ name, position });
+  assert.deepEqual(VB.rosterCheck(lim, [p('A'), p('B', 'Líbero')]), []);
+  assert.deepEqual(VB.rosterCheck(lim, [p('A'), p('B'), p('C'), p('D')]).map((x) => x.kind), ['max']);
+  assert.deepEqual(VB.rosterCheck(lim, [p('A', 'Líbero'), p('B', 'Líbero')]).map((x) => x.kind), ['libero']);
+  assert.deepEqual(VB.rosterCheck(lim, [p('A')]).map((x) => x.kind), ['min']);
+  assert.match(VB.rosterCheck({ maxLiberos: 0 }, [p('A', 'Líbero')])[0].msg, /não permite líbero/);
+  // sem limites: tudo passa; linhas sem nome não contam
+  assert.deepEqual(VB.rosterCheck({}, Array.from({ length: 40 }, (_, i) => p('J' + i))), []);
+  assert.deepEqual(VB.rosterCheck({ maxPlayers: 1 }, [p('A'), { name: '' }]), []);
+  assert.equal(VB.limitsText({ maxPlayers: 14, maxLiberos: 2, minPlayers: 6 }), 'de 6 a 14 jogadores, no máximo 2 líberos');
+  assert.equal(VB.limitsText({}), '');
+});
+
+test('normalização dos limites e prazo', () => {
+  const n = VB.normalizeLimits({ maxPlayers: '12', maxLiberos: '0', minPlayers: '', deadline: '2027-03-10' });
+  assert.deepEqual(n, { maxPlayers: 12, maxLiberos: 0, minPlayers: null, deadline: '2027-03-10' });
+  assert.deepEqual(VB.normalizeLimits({ maxPlayers: -1, maxLiberos: 'x', deadline: '10/03' }), { maxPlayers: null, maxLiberos: null, minPlayers: null, deadline: '' });
+  assert.equal(VB.deadlinePassed(n, '2027-03-10'), false);
+  assert.equal(VB.deadlinePassed(n, '2027-03-11'), true);
+  assert.equal(VB.deadlinePassed({}, '2099-01-01'), false);
+});
+
+test('torneio novo vem com limites FIVB; antigo fica sem limite', () => {
+  assert.deepEqual(VB.newTournament('x').roster, { maxPlayers: 14, maxLiberos: 2, minPlayers: 6, deadline: '' });
+  const old = VB.newTournament('y');
+  delete old.roster;
+  delete old.category.gender;
+  VB.migrate(old);
+  assert.deepEqual(old.roster, { maxPlayers: null, maxLiberos: null, minPlayers: null, deadline: '' });
+  assert.equal(old.category.gender, '');
+});
+
+test('naipe aparece na categoria sem repetir', () => {
+  const t = VB.newTournament('x');
+  t.category = { label: 'Sub-17', ageLimit: 17, refYear: 2027, gender: 'F' };
+  assert.equal(VB.categoryText(t), 'Sub-17 Feminino · nascidos em 2011 ou depois');
+  t.category.label = 'Sub-17 Feminino';
+  assert.equal(VB.categoryText(t), 'Sub-17 Feminino · nascidos em 2011 ou depois');
+  t.category = { label: '', ageLimit: 0, gender: 'X' };
+  assert.equal(VB.categoryText(t), 'Misto');
+});
+
+test('convite leva os limites do torneio', () => {
+  const t = makeTournament(2);
+  t.roster = { maxPlayers: 12, maxLiberos: 1, minPlayers: 6, deadline: '2027-01-31' };
+  const back = VB.decodeInvite(VB.encodeInvite(VB.makeInvite(t, t.teams[0])));
+  assert.deepEqual(back.lim, t.roster);
+});
+
+test('roteiro do torneio acompanha o andamento', () => {
+  const t = makeTournament(4);
+  t.roster.minPlayers = 1;
+  let s = Object.fromEntries(VB.nextSteps(t).map((x) => [x.key, x.done]));
+  assert.deepEqual(s, { config: true, teams: true, forms: false, draw: false, games: false });
+  t.teams.forEach((tm) => tm.players.push({ name: 'Ana', number: 1 }));
+  assert.equal(VB.nextSteps(t).find((x) => x.key === 'forms').done, true);
+  VB.startGroups(t);
+  s = Object.fromEntries(VB.nextSteps(t).map((x) => [x.key, x.done]));
+  assert.equal(s.draw, true);
+  assert.equal(s.games, false);
+  assert.match(VB.nextSteps(t).find((x) => x.key === 'games').detail, /^0\/\d+ lançados$/);
+});

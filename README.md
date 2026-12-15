@@ -6,8 +6,11 @@ Organizador de torneios de **vôlei de quadra** que funciona **sem internet**, n
 
 ## O que faz
 
+- **Assistente de novo torneio** em 6 passos (dados, categoria, inscrições, formato, regras e resumo), com padrões prontos; tudo pode ser alterado depois em ⚙ Ajustes.
+- **Roteiro de próximos passos** no topo do torneio: configurado → times → fichas → sorteio → jogos.
 - **Torneios/eventos**: nome, data e local; vários torneios salvos no aparelho.
-- **Categoria** (ex.: Sub-17): idade pelo ano de nascimento, como nas categorias de base; jogadores fora da faixa aparecem com aviso.
+- **Categoria** (ex.: Sub-17) e **naipe** (masculino, feminino ou misto): idade pelo ano de nascimento, como nas categorias de base; jogadores fora da faixa aparecem com aviso.
+- **Limites de inscrição por time**: máximo de jogadores, máximo de líberos e mínimo de jogadores (padrão FIVB: 14 jogadores e 2 líberos), além de prazo opcional. Valem na ficha do técnico, na edição dos times e na importação das fichas.
 - **Times**: cadastro em lote (cole a lista, um por linha); **comissão técnica** (técnico, assistente, preparador físico...) e jogadores com **camisa, data de nascimento e posição**.
 - **Formatos**
   - **Todos contra todos** (tabela única, com turno e returno opcional);

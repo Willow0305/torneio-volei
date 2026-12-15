@@ -70,6 +70,11 @@
     return v.toFixed(3).replace('.', ',');
   }
 
+  function todayIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   function fmtDate(d) {
     if (!d) return '';
     const [y, m, dd] = d.split('-');
@@ -226,7 +231,7 @@
       tabsEl.classList.remove('hidden');
       title.textContent = T.name;
       document.title = T.name + ' · G-Torneio';
-      view.innerHTML = TAB_RENDER[tab]();
+      view.innerHTML = (tab === 'ajustes' ? '' : roadmapHtml(T)) + TAB_RENDER[tab]();
       updateSaveBar();
     } else if (p[0] === 'inscricao') {
       T = null;
@@ -394,6 +399,23 @@
     commit();
   };
 
+  /** Limites de inscrição: campo vazio = sem limite. */
+  changes.limit = (el) => {
+    const r = Object.assign({}, T.roster, { [el.dataset.key]: el.value === '' ? null : el.value });
+    if (el.dataset.key === 'deadline') r.deadline = el.value;
+    const n = VB.normalizeLimits(r);
+    if (n.maxPlayers !== null && n.minPlayers !== null && n.minPlayers > n.maxPlayers) { toast('O mínimo de jogadores ficou maior que o máximo.'); render(); return; }
+    T.roster = n;
+    commit();
+  };
+
+  /** Times que estão fora dos limites atuais (aviso em Ajustes). */
+  function rosterAlerts(t) {
+    const bad = t.teams.map((tm) => [tm.name, VB.rosterCheck(t.roster, tm.players).filter((x) => x.kind !== 'min')]).filter(([, l]) => l.length);
+    if (!bad.length) return '';
+    return `<div class="notice warn small">⚠ Fora dos limites: ${bad.map(([n, l]) => `<b>${esc(n)}</b> (${esc(l.map((x) => x.msg).join(' '))})`).join('; ')}</div>`;
+  }
+
   changes.criteria = (el) => {
     if (el.value === 'custom' && T.settings.criteria !== 'custom') {
       T.settings.customOrder = VB.criteriaOrder(T.settings).slice(); // começa da ordem atual
@@ -420,6 +442,20 @@
     if (el.value) T.settings.customOrder.push(el.value);
     commit();
   };
+
+  // ---------- roteiro (próximos passos) ----------
+  function roadmapHtml(t) {
+    const steps = VB.nextSteps(t);
+    if (steps[steps.length - 1].done) return '';
+    const next = steps.findIndex((x) => !x.done);
+    const tabs = tabList(t).map(([k]) => k).concat('ajustes');
+    return `<ol class="roadmap" aria-label="Próximos passos">${steps.map((x, i) => {
+      const tab = tabs.includes(x.tab) ? x.tab : 'times';
+      return `<li class="${x.done ? 'done' : ''} ${i === next ? 'next' : ''}"><a href="#/t/${t.id}/${tab}">
+        <span class="dot" aria-hidden="true">${x.done ? '✓' : i + 1}</span><span>${x.label}${x.detail ? ` <span class="muted">· ${x.detail}</span>` : ''}</span>
+        <span class="sr-only">${x.done ? '(concluído)' : i === next ? '(próximo passo)' : ''}</span></a></li>`;
+    }).join('')}</ol>`;
+  }
 
   // ---------- início ----------
   function phaseInfo(t) {
@@ -465,61 +501,220 @@
     return `<label><input type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''}><strong>${title}</strong><span class="small muted">${desc}</span></label>`;
   }
 
-  actions.newTournament = () => openModal(`
-    <h2>Novo torneio</h2>
-    <form id="fNew">
-      <div class="field"><label for="nt-name">Nome</label><input id="nt-name" name="tname" required placeholder="Ex.: Copa de Verão 2027"></div>
-      <div class="fields-2">
-        <div class="field"><label for="nt-date">Data</label><input id="nt-date" type="date" name="tdate"></div>
-        <div class="field"><label for="nt-place">Local</label><input id="nt-place" name="tplace" placeholder="Ginásio..."></div>
-      </div>
-      <div class="field"><label>Formato</label>
-        <div class="choice">
-          ${radio('tformat', 'rr', 'Todos contra todos', 'Tabela única; quem somar mais vence.', false)}
-          ${radio('tformat', 'groups', 'Chaves + mata-mata', 'Sorteio em chaves; os melhores avançam.', true)}
-          ${radio('tformat', 'ko', 'Mata-mata', 'Eliminatória simples desde o início.', false)}
+  // ---------- assistente de novo torneio ----------
+  const WZ_STEPS = ['Dados', 'Categoria', 'Inscrições', 'Formato', 'Regras', 'Resumo'];
+  let wz = null; // { step, t, fmt } — rascunho do torneio em criação
+
+  function wzDraft() {
+    const t = VB.newTournament('');
+    t.name = '';
+    t.settings.stageSets = { ko: 0, semi: 3, final: 3 }; // semifinais e final em melhor de 5
+    return { step: 0, t, fmt: 'groups' };
+  }
+
+  const limitOpt = (v, cur) => `<option value="${v}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>`;
+
+  function wzStepHtml() {
+    const t = wz.t;
+    const c = t.category;
+    const r = t.roster;
+    const f = t.format;
+    const s = t.settings;
+    const opt = (v, l, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`;
+    const setOpts = (cur, same) => `${same ? opt(0, 'Igual às chaves', cur) : ''}${opt(1, 'Set único', cur)}${opt(2, 'Melhor de 3', cur)}${opt(3, 'Melhor de 5', cur)}`;
+    switch (wz.step) {
+      case 0: return `
+        <div class="field"><label for="wz-name">Nome do torneio</label><input id="wz-name" required value="${esc(t.name)}" placeholder="Ex.: Copa de Verão 2027"></div>
+        <div class="fields-2">
+          <div class="field"><label for="wz-date">Data</label><input id="wz-date" type="date" value="${esc(t.date)}"></div>
+          <div class="field"><label for="wz-place">Local</label><input id="wz-place" value="${esc(t.place)}" placeholder="Ginásio..."></div>
+        </div>`;
+      case 1: return `
+        <div class="field"><label for="wz-age">Idade</label>
+          <select id="wz-age">
+            ${opt(0, 'Adulto / livre', c.ageLimit)}
+            ${[11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23].map((n) => opt(n, `Sub-${n}`, c.ageLimit)).join('')}
+          </select>
+          <div class="hint">Nas categorias de base vale o ano de nascimento (como na CBV).</div></div>
+        <div class="field"><label>Naipe</label>
+          <div class="choice">${Object.entries(VB.GENDERS).map(([k, l]) => radio('wzg', k, l, '', c.gender === k)).join('')}</div></div>`;
+      case 2: return `
+        <p class="small muted" style="margin-top:0">Valem na ficha do técnico, na edição dos times e na importação das fichas. Deixe em branco para não limitar.</p>
+        <div class="fields-3">
+          <div class="field"><label for="wz-max">Máximo de jogadores</label><input id="wz-max" type="number" min="1" max="99" inputmode="numeric" value="${r.maxPlayers ?? ''}" placeholder="Sem limite"><div class="hint">FIVB: 14</div></div>
+          <div class="field"><label for="wz-lib">Máximo de líberos</label>
+            <select id="wz-lib">${limitOpt('', r.maxLiberos)}Sem limite</option>${limitOpt(0, r.maxLiberos)}Nenhum</option>${limitOpt(1, r.maxLiberos)}1</option>${limitOpt(2, r.maxLiberos)}2</option></select>
+            <div class="hint">FIVB: 2</div></div>
+          <div class="field"><label for="wz-min">Mínimo de jogadores</label><input id="wz-min" type="number" min="1" max="99" inputmode="numeric" value="${r.minPlayers ?? ''}" placeholder="Sem mínimo"><div class="hint">Para entrar em quadra: 6</div></div>
         </div>
-        <div class="hint">Dá para mudar depois em Ajustes, até o sorteio.</div>
-      </div>
-      <div class="field"><label for="nt-cat">Categoria</label>
-        <select id="nt-cat" name="tcat">
-          <option value="0">Adulto / livre</option>
-          ${[11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23].map((n) => `<option value="${n}">Sub-${n}</option>`).join('')}
-        </select>
-        <div class="hint">Idade conta pelo ano de nascimento. Ajuste o nome (ex.: "Sub-17 Feminino") em Ajustes.</div>
-      </div>
-      <div class="field"><label for="nt-sets">Partidas</label>
-        <select id="nt-sets" name="tsets">
-          <option value="1">Set único</option>
-          <option value="2" selected>Melhor de 3 sets</option>
-          <option value="3">Melhor de 5 sets</option>
-        </select>
-      </div>
-      <div class="modal-actions">
-        <button type="button" class="btn ghost" data-act="closeModal">Cancelar</button>
-        <button class="btn">Criar torneio</button>
-      </div>
-    </form>`, () => {
-    const f = $('#fNew');
-    $('#nt-name').focus();
-    f.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const fd = new FormData(f);
-      const t = VB.newTournament(String(fd.get('tname')).trim());
-      t.date = fd.get('tdate') || '';
-      t.place = String(fd.get('tplace') || '').trim();
-      t.settings.setsToWin = Number(fd.get('tsets'));
-      const age = Number(fd.get('tcat'));
-      if (age) t.category = { label: `Sub-${age}`, ageLimit: age, refYear: 0 };
-      const fmt = fd.get('tformat');
-      if (fmt === 'rr') Object.assign(t.format, { type: 'groups', numGroups: 1, knockout: false, qualifyPerGroup: 4 });
-      if (fmt === 'ko') t.format.type = 'knockout';
-      db.tournaments.push(t);
-      save();
-      closeModal();
-      go(`#/t/${t.id}/times`);
+        <div class="field" style="max-width:260px"><label for="wz-dl">Prazo das inscrições (opcional)</label><input id="wz-dl" type="date" value="${esc(r.deadline)}"><div class="hint">Aparece na ficha do técnico.</div></div>`;
+      case 3: return `
+        <div class="field"><label>Formato</label>
+          <div class="choice">
+            ${radio('wzf', 'rr', 'Todos contra todos', 'Tabela única; quem somar mais vence.', wz.fmt === 'rr')}
+            ${radio('wzf', 'groups', 'Chaves + mata-mata', 'Sorteio em chaves; os melhores avançam.', wz.fmt === 'groups')}
+            ${radio('wzf', 'ko', 'Mata-mata', 'Eliminatória simples desde o início.', wz.fmt === 'ko')}
+          </div></div>
+        <div id="wz-groups" class="${wz.fmt === 'groups' ? '' : 'hidden'}">
+          <div class="fields-3">
+            <div class="field"><label for="wz-ng">Número de chaves</label><input id="wz-ng" type="number" min="2" max="16" value="${Math.max(2, f.numGroups)}"></div>
+            <div class="field"><label for="wz-qg">Classificados por chave</label><input id="wz-qg" type="number" min="1" max="16" value="${f.qualifyPerGroup}"></div>
+            <div class="field"><label for="wz-ex">Melhores entre os de fora</label><input id="wz-ex" type="number" min="0" max="16" value="${f.extraQualifiers}"><div class="hint">Ex.: o melhor 3º colocado.</div></div>
+          </div>
+        </div>
+        <label class="check ${wz.fmt === 'rr' ? '' : 'hidden'}" id="wz-dr-l"><input type="checkbox" id="wz-dr" ${s.doubleRound ? 'checked' : ''}> Turno e returno (cada confronto acontece 2 vezes)</label>
+        <label class="check ${wz.fmt === 'rr' ? 'hidden' : ''}" id="wz-3p-l"><input type="checkbox" id="wz-3p" ${f.thirdPlace ? 'checked' : ''}> Disputa de 3º lugar</label>
+        <p class="small muted">Tudo isso pode ser ajustado até o sorteio, quando você já souber quantos times vieram.</p>`;
+      case 4: return `
+        <div class="fields-3">
+          <div class="field"><label for="wz-sets">${wz.fmt === 'ko' ? 'Partidas' : 'Partidas (chaves)'}</label><select id="wz-sets">${setOpts(s.setsToWin)}</select></div>
+          ${wz.fmt === 'rr' ? '' : `
+          <div class="field"><label for="wz-semi">Semifinais</label><select id="wz-semi">${setOpts(s.stageSets.semi, true)}</select></div>
+          <div class="field"><label for="wz-final">Final e 3º lugar</label><select id="wz-final">${setOpts(s.stageSets.final, true)}</select></div>`}
+        </div>
+        <div class="fields-2">
+          <div class="field"><label for="wz-sp">Pontos por set</label><input id="wz-sp" type="number" min="1" value="${s.setPoints}"></div>
+          <div class="field"><label for="wz-tb">Pontos no tie-break</label><input id="wz-tb" type="number" min="1" value="${s.tiebreakPoints}"></div>
+        </div>
+        <div class="field"><label for="wz-crit">Critérios de desempate</label>
+          <select id="wz-crit">${Object.entries(VB.CRITERIA_PRESETS).map(([k, p]) => opt(k, esc(p.label), s.criteria)).join('')}</select>
+          <div class="hint">Dá para montar uma ordem personalizada em ⚙ Ajustes.</div></div>`;
+      default: return wzSummaryHtml();
+    }
+  }
+
+  function wzSummaryHtml() {
+    const t = wz.t;
+    const s = t.settings;
+    const f = t.format;
+    const setTxt = (n) => (n ? VB.setsLabel(n) : 'igual às chaves');
+    const fmtTxt = { rr: 'Todos contra todos', groups: 'Chaves + mata-mata', ko: 'Mata-mata' }[wz.fmt];
+    const rows = [
+      ['Torneio', [esc(t.name), fmtDate(t.date), esc(t.place)].filter(Boolean).join(' · '), 0],
+      ['Categoria', esc(VB.categoryText(t)) || 'Adulto / livre', 1],
+      ['Inscrições', [esc(VB.limitsText(t.roster)) || 'sem limites', t.roster.deadline ? `até ${fmtDate(t.roster.deadline)}` : ''].filter(Boolean).join(' · '), 2],
+      ['Formato', fmtTxt + (wz.fmt === 'groups' ? ` · ${f.numGroups} chaves, ${f.qualifyPerGroup} por chave${f.extraQualifiers ? ` + ${f.extraQualifiers} de fora` : ''}` : '')
+        + (wz.fmt === 'rr' ? (s.doubleRound ? ' · turno e returno' : '') : (f.thirdPlace ? ' · com 3º lugar' : '')), 3],
+      ['Partidas', VB.setsLabel(s.setsToWin) + (wz.fmt === 'rr' ? '' : ` · semifinais: ${setTxt(s.stageSets.semi)} · final: ${setTxt(s.stageSets.final)}`)
+        + ` · ${s.setPoints} pontos (tie-break ${s.tiebreakPoints})`, 4],
+      ['Desempate', esc(VB.criteriaLabel(s)), 4],
+    ];
+    return `<dl class="wz-summary">${rows.map(([k, v, st]) => `
+      <div><dt>${k}</dt><dd>${v}</dd><button type="button" class="btn small ghost" data-act="wzGo" data-step="${st}">Alterar</button></div>`).join('')}</dl>
+      <p class="small muted">Tudo pode ser alterado depois em <b>⚙ Ajustes</b>.</p>`;
+  }
+
+  const numOrNull = (id) => { const v = $(id).value.trim(); return v === '' ? null : parseInt(v, 10); };
+  const numOr = (id, d) => { const n = parseInt($(id).value, 10); return Number.isFinite(n) ? n : d; };
+
+  /** Lê os campos do passo atual para o rascunho. Devolve uma mensagem de erro, se houver. */
+  function wzRead() {
+    const t = wz.t;
+    switch (wz.step) {
+      case 0: {
+        t.name = $('#wz-name').value.trim();
+        t.date = $('#wz-date').value;
+        t.place = $('#wz-place').value.trim();
+        if (!t.name) return 'Dê um nome ao torneio.';
+        break;
+      }
+      case 1: {
+        const age = Number($('#wz-age').value);
+        const g = ($('input[name=wzg]:checked') || {}).value || '';
+        t.category = { label: age ? `Sub-${age}` : '', ageLimit: age, refYear: 0, gender: g };
+        break;
+      }
+      case 2: {
+        const lib = $('#wz-lib').value;
+        t.roster = VB.normalizeLimits({ maxPlayers: numOrNull('#wz-max'), maxLiberos: lib === '' ? null : Number(lib), minPlayers: numOrNull('#wz-min'), deadline: $('#wz-dl').value });
+        const r = t.roster;
+        if (r.maxPlayers !== null && r.minPlayers !== null && r.minPlayers > r.maxPlayers) return 'O mínimo de jogadores é maior que o máximo.';
+        if (r.maxPlayers !== null && r.maxLiberos !== null && r.maxLiberos > r.maxPlayers) return 'Há mais líberos permitidos que jogadores.';
+        break;
+      }
+      case 3: {
+        wz.fmt = ($('input[name=wzf]:checked') || {}).value || 'groups';
+        const f = t.format;
+        if (wz.fmt === 'rr') Object.assign(f, { type: 'groups', numGroups: 1, knockout: false });
+        else if (wz.fmt === 'ko') Object.assign(f, { type: 'knockout', knockout: true });
+        else {
+          Object.assign(f, { type: 'groups', knockout: true, numGroups: Math.max(2, numOr('#wz-ng', 2)), qualifyPerGroup: Math.max(1, numOr('#wz-qg', 2)), extraQualifiers: Math.max(0, numOr('#wz-ex', 0)) });
+        }
+        if (wz.fmt === 'rr') t.settings.doubleRound = $('#wz-dr').checked;
+        else f.thirdPlace = $('#wz-3p').checked;
+        break;
+      }
+      case 4: {
+        const s = t.settings;
+        s.setsToWin = Number($('#wz-sets').value);
+        if ($('#wz-semi')) { s.stageSets.semi = Number($('#wz-semi').value); s.stageSets.final = Number($('#wz-final').value); }
+        s.setPoints = Math.max(1, numOr('#wz-sp', 25));
+        s.tiebreakPoints = Math.max(1, numOr('#wz-tb', 15));
+        s.criteria = $('#wz-crit').value;
+        s.customOrder = VB.criteriaOrder(s).slice();
+        break;
+      }
+      default:
+    }
+    return '';
+  }
+
+  function wzRender() {
+    const last = WZ_STEPS.length - 1;
+    openModal(`
+      <h2>Novo torneio</h2>
+      <ol class="wz-steps" aria-label="Etapas">${WZ_STEPS.map((l, i) => `<li class="${i === wz.step ? 'on' : i < wz.step ? 'done' : ''}" ${i === wz.step ? 'aria-current="step"' : ''}><span>${i + 1}</span>${l}</li>`).join('')}</ol>
+      <h3 class="wz-title">${WZ_STEPS[wz.step]}</h3>
+      <form id="fWz" novalidate>
+        ${wzStepHtml()}
+        <ul class="errors" id="wzErr"></ul>
+        <div class="modal-actions">
+          ${wz.step === 0 ? '<button type="button" class="btn ghost" data-act="closeModal">Cancelar</button>' : '<button type="button" class="btn ghost" data-act="wzBack">← Voltar</button>'}
+          ${wz.step < last - 1 ? '<button type="button" class="btn secondary" data-act="wzGo" data-step="5">Ir para o resumo</button>' : ''}
+          <button class="btn ${wz.step === last ? 'accent' : ''}">${wz.step === last ? 'Criar torneio' : 'Próximo →'}</button>
+        </div>
+      </form>`, () => {
+      const f = $('#fWz');
+      const first = $('input:not([type=radio]):not([type=checkbox]), select', f);
+      if (first && wz.step < last) first.focus();
+      $$('input[name=wzf]', f).forEach((el) => el.addEventListener('change', () => {
+        $('#wz-groups').classList.toggle('hidden', el.value !== 'groups');
+        $('#wz-dr-l').classList.toggle('hidden', el.value !== 'rr');
+        $('#wz-3p-l').classList.toggle('hidden', el.value === 'rr');
+      }));
+      f.addEventListener('input', () => { $('#wzErr').innerHTML = ''; });
+      f.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (wz.step === last) { wzCreate(); return; }
+        wzMove(wz.step + 1);
+      });
     });
-  });
+  }
+
+  function wzMove(step) {
+    const err = wzRead();
+    if (err && step > wz.step) { $('#wzErr').innerHTML = `<li>${esc(err)}</li>`; return; }
+    // Para ir ao resumo, o nome é obrigatório.
+    if (step === WZ_STEPS.length - 1 && !wz.t.name.trim()) { wz.step = 0; wzRender(); $('#wzErr').innerHTML = '<li>Dê um nome ao torneio.</li>'; return; }
+    wz.step = step;
+    wzRender();
+  }
+
+  function wzCreate() {
+    const t = wz.t;
+    if (wz.fmt === 'rr') t.settings.stageSets = { ko: 0, semi: 0, final: 0 };
+    t.createdAt = Date.now();
+    db.tournaments.push(t);
+    save();
+    wz = null;
+    closeModal();
+    go(`#/t/${t.id}/times`);
+    toast('Torneio criado. Agora cadastre os times.');
+  }
+
+  actions.newTournament = () => { wz = wzDraft(); wzRender(); };
+  actions.wzBack = () => { wzRead(); wz.step = Math.max(0, wz.step - 1); wzRender(); };
+  actions.wzGo = (el) => wzMove(Number(el.dataset.step));
 
   actions.importBackup = () => {
     const input = document.createElement('input');
@@ -613,6 +808,7 @@
         <span class="team-name">${esc(tm.name)}</span>
         ${tm.seed ? `<span class="badge seed" title="Cabeça de chave">CC ${tm.seed}</span>` : ''}
         ${issues.length ? `<span class="badge warn" title="${esc(issues.join('\n'))}">⚠ ${issues.length} fora da categoria</span>` : ''}
+        ${limitIssues(tm)}
         <span class="badge">${plural(tm.players.length, 'jogador', 'jogadores')}</span>
         <button class="btn small ghost" data-act="teamForm" data-id="${tm.id}" title="Gerar a ficha de inscrição para o técnico deste time">📝 Ficha de inscrição</button>
         <button class="btn small ghost" data-act="teamPdf" data-id="${tm.id}" title="Baixar a ficha de inscrição deste time em PDF, para deixar registrado">📄 PDF</button>
@@ -648,6 +844,11 @@
         </div>
       </div>
       ${!locked && T.teams.length >= 2 ? `<a class="btn block accent" href="#/t/${T.id}/chaves">Próximo: sorteio →</a>` : ''}`;
+  }
+
+  function limitIssues(tm) {
+    const l = VB.rosterCheck(T.roster, tm.players).filter((x) => x.kind !== 'min' || tm.players.length > 0);
+    return l.length ? `<span class="badge warn" title="${esc(l.map((x) => x.msg).join('\n'))}">⚠ ${l.some((x) => x.kind === 'min') && l.length === 1 ? 'abaixo do mínimo' : 'fora do limite'}</span>` : '';
   }
 
   function findTeamByName(name, exceptId) {
@@ -696,13 +897,14 @@
   }
 
   /** Bloco de comissão técnica + jogadores, usado na edição do time e na ficha do técnico. */
-  function rosterHtml(staff, players, minYear) {
+  function rosterHtml(staff, players, minYear, limits) {
+    const lt = limits ? VB.limitsText(limits) : '';
     return `
       <h3>Comissão técnica</h3>
       <div class="slist">${(staff && staff.length ? staff : [{ role: 'Técnico' }]).map(staffRow).join('')}</div>
       <button type="button" class="btn small secondary" data-act="addStaffRow" style="margin-top:.4rem">+ Membro da comissão</button>
       <h3 style="margin-top:1.1rem">Jogadores</h3>
-      ${minYear ? `<div class="notice info small">Categoria: atletas nascidos em <b>${minYear}</b> ou depois.</div>` : ''}
+      ${minYear || lt ? `<div class="notice info small">${[minYear ? `Categoria: atletas nascidos em <b>${minYear}</b> ou depois.` : '', lt ? `Inscrição: <b>${esc(lt)}</b>.` : ''].filter(Boolean).join('<br>')}</div>` : ''}
       <div class="prow head" aria-hidden="true"><span>Nº</span><span>Nome</span><span>Nascimento</span><span>Posição</span><span></span></div>
       <div class="plist">${(players && players.length ? players : [{}]).map(playerRow).join('')}</div>
       <button type="button" class="btn small secondary" data-act="addPlayerRow" style="margin-top:.4rem">+ Jogador</button>`;
@@ -740,7 +942,7 @@
   }
 
   function confirmWarnings(warnings) {
-    return !warnings.length || confirm(`Atenção, jogadores fora da categoria:\n\n${warnings.join('\n')}\n\nSalvar mesmo assim?`);
+    return !warnings.length || confirm(`Atenção:\n\n${warnings.join('\n')}\n\nSalvar mesmo assim?`);
   }
 
   actions.addPlayerRow = (el) => {
@@ -774,7 +976,7 @@
             <div class="hint">Ficam em chaves diferentes no sorteio (1º = mais forte).</div>
           </div>
         </div>
-        ${rosterHtml(tm.staff, tm.players, VB.minBirthYear(T))}
+        ${rosterHtml(tm.staff, tm.players, VB.minBirthYear(T), T.roster)}
         <ul class="errors" id="teamErr"></ul>
         <div class="modal-actions">
           <button type="button" class="btn ghost" data-act="closeModal">Cancelar</button>
@@ -787,6 +989,8 @@
         const name = $('#tm-name').value.trim();
         const { players, staff, errors, warnings } = readRoster(f, VB.minBirthYear(T));
         if (findTeamByName(name, tm.id)) errors.unshift('Já existe outro time com esse nome.');
+        // Máximos bloqueiam; o mínimo só avisa (o anfitrião pode estar cadastrando aos poucos).
+        VB.rosterCheck(T.roster, players).forEach((x) => (x.kind === 'min' ? warnings : errors).push(x.msg));
         if (errors.length) {
           $('#teamErr').innerHTML = errors.map((x) => `<li>${esc(x)}</li>`).join('');
           return;
@@ -839,6 +1043,15 @@
     const staff = (Array.isArray(reg.staff) ? reg.staff : (reg.coach ? [{ name: reg.coach, role: 'Técnico' }] : []))
       .filter((s) => s && s.name)
       .map((s) => ({ name: String(s.name).slice(0, 80), role: VB.STAFF_ROLES.includes(s.role) ? s.role : 'Técnico' }));
+    const over = VB.rosterCheck(T.roster, players);
+    const hard = over.filter((x) => x.kind !== 'min');
+    if (hard.length) {
+      $('#regErr').innerHTML = hard.map((x) => `<li>${esc(x.msg)}</li>`).join('') + '<li>Peça ao técnico para corrigir a ficha ou mude os limites em ⚙ Ajustes → Inscrições.</li>';
+      return;
+    }
+    const soft = over.map((x) => x.msg);
+    if (VB.deadlinePassed(T.roster, todayIso())) soft.push(`A ficha chegou depois do prazo (${fmtDate(T.roster.deadline)}).`);
+    if (soft.length && !confirm(`Atenção:\n\n${soft.join('\n')}\n\nImportar mesmo assim?`)) return;
     let tm = (reg.tid === T.id && T.teams.find((x) => x.id === reg.teamId)) || findTeamByName(reg.team);
     if (tm) {
       if (!confirm(`Atualizar "${tm.name}" com ${plural(players.length, 'jogador', 'jogadores')} e ${plural(staff.length, 'membro', 'membros')} da comissão técnica?`)) return;
@@ -1439,7 +1652,22 @@
           <div class="field"><label for="a-cy">Ano de referência</label><input id="a-cy" type="number" min="0" value="${c.refYear || ''}" placeholder="${VB.categoryRefYear(T)}" data-change="set" data-obj="category" data-key="refYear" data-num>
             <div class="hint">Vazio = ano da data do torneio</div></div>
         </div>
+        <div class="field" style="max-width:260px"><label for="a-cg">Naipe</label>
+          <select id="a-cg" data-change="set" data-obj="category" data-key="gender">${Object.entries(VB.GENDERS).map(([k, l]) => opt(k, l, c.gender)).join('')}</select></div>
         ${minY ? `<div class="notice info">Podem jogar atletas <b>nascidos em ${minY} ou depois</b> (regra por ano de nascimento, como nas categorias de base da CBV). Jogadores fora da faixa ou sem data de nascimento aparecem com aviso em Times.</div>` : ''}
+      </div>
+      <div class="card">
+        <h2>Inscrições</h2>
+        <p class="small muted" style="margin-top:0">Limites por time. Valem na ficha do técnico (link ou código), na edição dos times e na importação das fichas. Em branco = sem limite.</p>
+        <div class="fields-3">
+          <div class="field"><label for="a-rmax">Máximo de jogadores</label><input id="a-rmax" type="number" min="1" max="99" inputmode="numeric" value="${T.roster.maxPlayers ?? ''}" placeholder="Sem limite" data-change="limit" data-key="maxPlayers"><div class="hint">FIVB: 14</div></div>
+          <div class="field"><label for="a-rlib">Máximo de líberos</label>
+            <select id="a-rlib" data-change="limit" data-key="maxLiberos">${limitOpt('', T.roster.maxLiberos)}Sem limite</option>${limitOpt(0, T.roster.maxLiberos)}Nenhum</option>${limitOpt(1, T.roster.maxLiberos)}1</option>${limitOpt(2, T.roster.maxLiberos)}2</option></select>
+            <div class="hint">FIVB: 2</div></div>
+          <div class="field"><label for="a-rmin">Mínimo de jogadores</label><input id="a-rmin" type="number" min="1" max="99" inputmode="numeric" value="${T.roster.minPlayers ?? ''}" placeholder="Sem mínimo" data-change="limit" data-key="minPlayers"><div class="hint">Para entrar em quadra: 6</div></div>
+        </div>
+        <div class="field" style="max-width:260px"><label for="a-rdl">Prazo das inscrições</label><input id="a-rdl" type="date" value="${esc(T.roster.deadline)}" data-change="limit" data-key="deadline"><div class="hint">Opcional. Aparece na ficha do técnico.</div></div>
+        ${rosterAlerts(T)}
       </div>
       <div class="card">
         <h2>Regras das partidas</h2>
@@ -1576,10 +1804,11 @@
       <div class="card">
         <h2>${invite ? `Ficha de inscrição · ${esc(invite.team)}` : 'Ficha em branco'}</h2>
         ${invite ? `<p style="margin:.2rem 0"><b>Torneio:</b> ${esc(invite.tname)}${invite.cat ? ` · <span class="badge warn">${esc(invite.cat)}</span>` : ''}</p>` : ''}
+        ${invite && invite.lim && invite.lim.deadline ? `<div class="notice ${VB.deadlinePassed(invite.lim, todayIso()) ? 'warn' : 'info'} small">${VB.deadlinePassed(invite.lim, todayIso()) ? '⚠ O prazo das inscrições terminou em' : 'Inscrições até'} <b>${fmtDate(invite.lim.deadline)}</b>.</div>` : ''}
         <p class="muted small">Preencha a comissão técnica e os jogadores. No final, toque em <b>Gerar código de resposta</b> e envie o código para a organização do torneio. Funciona sem internet e o rascunho fica salvo neste aparelho.</p>
         <form id="fReg">
           <div class="field"><label for="r-team">Nome do time</label><input id="r-team" required value="${esc(team)}" ${invite ? 'readonly' : ''}></div>
-          ${rosterHtml(d.staff || (d.coach ? [{ name: d.coach, role: 'Técnico' }] : []), players, invite ? invite.minYear : null)}
+          ${rosterHtml(d.staff || (d.coach ? [{ name: d.coach, role: 'Técnico' }] : []), players, invite ? invite.minYear : null, invite && invite.lim)}
           <ul class="errors" id="rErr"></ul>
           <div class="row" style="margin-top:1rem"><button class="btn accent">Gerar código de resposta</button><span class="spacer"></span><button type="button" class="btn ghost small" data-act="clearDraft">Limpar ficha</button></div>
         </form>
@@ -1629,6 +1858,7 @@
       const c = collect();
       const errors = c.errors.slice();
       if (!c.players.length) errors.push('Inclua pelo menos um jogador.');
+      else if (invite && invite.lim) VB.rosterCheck(invite.lim, c.players).forEach((x) => errors.push(x.msg));
       $('#rErr').innerHTML = errors.map((x) => `<li>${esc(x)}</li>`).join('');
       if (errors.length || !confirmWarnings(c.warnings)) return;
       saveDraft();

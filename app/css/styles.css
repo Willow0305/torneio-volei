@@ -281,3 +281,28 @@ body.has-savebar main { padding-bottom: 7rem; }
   .card { box-shadow: none; border: 1px solid #ccc; break-inside: avoid; }
   main { padding: 0; }
 }
+
+/* assistente de novo torneio */
+.wz-steps { list-style: none; display: flex; gap: .25rem; padding: 0; margin: .25rem 0 .75rem; overflow-x: auto; }
+.wz-steps li { display: flex; align-items: center; gap: .3rem; font-size: .78rem; color: var(--muted); white-space: nowrap; padding: .2rem .45rem .2rem .2rem; border-radius: 999px; }
+.wz-steps li span { display: inline-grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 50%; border: 1px solid var(--line); font-weight: 700; font-size: .72rem; }
+.wz-steps li.done span { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.wz-steps li.on { color: var(--text); font-weight: 700; background: var(--bg); }
+.wz-steps li.on span { background: var(--blue-2); color: #fff; border-color: transparent; }
+@media (max-width: 560px) { .wz-steps li:not(.on) { font-size: 0; gap: 0; padding-right: .2rem; } .wz-steps li:not(.on) span { font-size: .72rem; } }
+.wz-title { margin: 0 0 .75rem; }
+.wz-summary { margin: 0; }
+.wz-summary > div { display: grid; grid-template-columns: 7.5rem 1fr auto; gap: .5rem; align-items: center; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.wz-summary dt { font-weight: 700; font-size: .85rem; }
+.wz-summary dd { margin: 0; font-size: .9rem; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .wz-summary > div { grid-template-columns: 1fr auto; } .wz-summary dd { grid-column: 1 / -1; grid-row: 2; } }
+
+/* roteiro do torneio */
+.roadmap { list-style: none; display: flex; flex-wrap: wrap; gap: .4rem; padding: 0; margin: 0 0 1rem; }
+.roadmap a { display: flex; align-items: center; gap: .35rem; text-decoration: none; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: .3rem .7rem .3rem .4rem; font-size: .82rem; }
+.roadmap a:hover { border-color: var(--blue-2); }
+.roadmap .dot { display: inline-grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 50%; border: 1.5px solid var(--line); font-size: .7rem; font-weight: 700; color: var(--muted); }
+.roadmap .done .dot { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.roadmap .next a { border-color: var(--blue-2); box-shadow: 0 0 0 1px var(--blue-2) inset; }
+.roadmap .muted { font-size: .78rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

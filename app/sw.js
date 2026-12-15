@@ -1,5 +1,5 @@
 /* Service worker: guarda o app no aparelho para funcionar sem internet. */
-const CACHE = 'volei-v7';
+const CACHE = 'volei-v8';
 const FILES = [
   './',
   './index.html',
