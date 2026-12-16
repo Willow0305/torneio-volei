@@ -842,6 +842,11 @@
 
   function homeProgress(t) {
     const p = progressOf(t);
+    // Com resultados lançados, uma ficha que faltou não é mais o próximo passo: o que importa são os jogos.
+    if (p.next && t.kind !== 'fichas' && VB.hasResults(t.matches)) {
+      const games = p.steps.find((x) => x.key === 'games');
+      p.next = games && !games.done ? games : null;
+    }
     if (!p.next) return '';
     return `<div class="home-progress"><div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}" aria-label="Etapas concluídas"><div style="width:${Math.round((p.done / p.total) * 100)}%"></div></div>
       <div class="small muted">${p.done} de ${p.total} etapas · próximo: ${STEP_NEXT[p.next.key] || p.next.label.toLowerCase()}${p.next.key === 'games' ? ` (${p.next.detail})` : ''}</div></div>`;
