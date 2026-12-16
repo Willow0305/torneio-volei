@@ -2957,7 +2957,7 @@ ${T.kind === 'fichas' ? '' : `
 
   // ---------- conta (opcional): login com Google e backup dos torneios ----------
   const C = window.GTConta;
-  const cloud = { busy: false, again: false, timer: null, lastFull: 0, conflicts: [], big: new Set(), state: '', msg: '' };
+  const cloud = { busy: false, again: false, timer: null, later: false, laterTimer: null, lastFull: 0, conflicts: [], big: new Set(), state: '', msg: '' };
   const isDesktop = () => !!(window.gtDesktop && typeof window.gtDesktop.login === 'function');
 
   const ICON_USER = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>';
@@ -3021,8 +3021,10 @@ ${T.kind === 'fichas' ? '' : `
     if (cloud.busy) { cloud.again = true; return; }
     cloud.busy = true;
     cloud.again = false;
+    cloud.later = false;
     cloudState('sync');
     let changed = false;
+    const bad = []; // documentos da conta que não abrem (danificados)
     try {
       const remote = await C.list();
       const rmap = new Map(remote.map((r) => [r.id, r]));
@@ -3031,11 +3033,20 @@ ${T.kind === 'fichas' ? '' : `
       plan.same.forEach((id) => C.setBase(id, rmap.get(id).u, rmap.get(id).ut));
       plan.forget.forEach((id) => C.setBase(id, null));
       for (const id of plan.download) {
-        if (editingNow(id)) { cloud.again = true; continue; }
-        if (await cloudDownload(id)) changed = true;
+        // Em edição aqui: tenta de novo mais tarde (não a cada 2 s, para não gastar leituras da conta).
+        if (editingNow(id)) { cloud.later = true; continue; }
+        try {
+          if (await cloudDownload(id)) changed = true;
+        } catch (e) {
+          if (e.kind) throw e; // sem internet, sessão, etc.
+          // Um torneio danificado na conta não pode travar o backup dos outros. Se ele existe aqui,
+          // a versão deste aparelho conserta o da conta; senão, só avisa.
+          const t = byId(id);
+          if (t) plan.upload.push(id); else bad.push(id);
+        }
       }
       for (const id of plan.removeLocal) {
-        if (editingNow(id)) { cloud.again = true; continue; }
+        if (editingNow(id)) { cloud.later = true; continue; }
         db.tournaments = db.tournaments.filter((x) => x.id !== id);
         C.setBase(id, null);
         changed = true;
@@ -3051,7 +3062,8 @@ ${T.kind === 'fichas' ? '' : `
       cloud.conflicts = plan.conflicts.map((id) => ({ id, lu: C.verOf(byId(id)), ru: rmap.get(id).u, ut: rmap.get(id).ut, nome: rmap.get(id).nome }));
       cloud.lastFull = Date.now();
       C.touched();
-      cloudState(cloud.conflicts.length ? 'conflict' : 'ok');
+      if (bad.length) cloudState('err', `${bad.length === 1 ? 'Um torneio guardado na conta está danificado' : `${bad.length} torneios guardados na conta estão danificados`} e não pôde ser aberto. Os outros foram guardados normalmente.`);
+      else cloudState(cloud.conflicts.length ? 'conflict' : 'ok');
     } catch (e) {
       if (e.kind === 'changed') cloud.again = true;
       cloudState(e.kind === 'offline' ? 'off' : 'err', e.message);
@@ -3064,6 +3076,10 @@ ${T.kind === 'fichas' ? '' : `
       }
       if (cloud.conflicts.length && !modal.open) showConflicts();
       if (cloud.again) setTimeout(cloudSync, 2000);
+      else if (cloud.later) {
+        clearTimeout(cloud.laterTimer);
+        cloud.laterTimer = setTimeout(cloudSync, 30000);
+      }
     }
   }
 
