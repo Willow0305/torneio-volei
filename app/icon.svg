@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="112" fill="#0b4f8a"/><g fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+<path d="M70 120 H140 V200 H70"/><path d="M70 312 H140 V392 H70"/>
+<path d="M140 160 H190 V352 H140"/><path d="M190 256 H236"/></g>
+<g fill="#f5c518"><circle cx="70" cy="120" r="16"/><circle cx="70" cy="200" r="16"/><circle cx="70" cy="312" r="16"/><circle cx="70" cy="392" r="16"/></g>
+<path d="M442.7 174.4 A122 122 0 1 0 474.0 256.0 V256.0 H370.3" fill="none" stroke="#f5c518" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+<defs><clipPath id="t4as0"><path d="M352.0 256.0 Q316.7 216.8 352.0 168.0 A88 88 0 0 1 428.2 300.0 Q403.6 245.0 352.0 256.0 Z"/></clipPath><clipPath id="t4as1"><path d="M352.0 256.0 Q403.6 245.0 428.2 300.0 A88 88 0 0 1 275.8 300.0 Q335.7 306.2 352.0 256.0 Z"/></clipPath><clipPath id="t4as2"><path d="M352.0 256.0 Q335.7 306.2 275.8 300.0 A88 88 0 0 1 352.0 168.0 Q316.7 216.8 352.0 256.0 Z"/></clipPath></defs>
+  <circle cx="352" cy="256" r="88" fill="#ffffff"/>
+  <g clip-path="url(#t4as0)"><path d="M349.4 226.2 Q432.0 208.6 471.3 296.6 L468.7 266.8 Q429.4 178.8 346.8 196.4 Z" fill="#f5c518"/><path d="M349.4 226.2 Q432.0 208.6 471.3 296.6" fill="none" stroke="#0b4f8a" stroke-width="6.6"/><path d="M346.8 196.4 Q429.4 178.8 468.7 266.8" fill="none" stroke="#0b4f8a" stroke-width="6.6"/></g><g clip-path="url(#t4as1)"><path d="M379.1 268.6 Q353.0 349.0 257.2 339.0" fill="none" stroke="#0b4f8a" stroke-width="6.6"/><path d="M406.2 281.3 Q380.1 361.6 284.3 351.7" fill="none" stroke="#0b4f8a" stroke-width="6.6"/></g><g clip-path="url(#t4as2)"><path d="M327.5 273.2 Q271.0 210.4 327.5 132.4" fill="none" stroke="#0b4f8a" stroke-width="6.6"/><path d="M303.0 290.3 Q246.5 227.5 303.0 149.5" fill="none" stroke="#0b4f8a" stroke-width="6.6"/></g>
+  <g fill="none" stroke="#0b4f8a" stroke-width="6.6" stroke-linecap="round"><path d="M352.0 256.0 Q316.7 216.8 352.0 168.0"/><path d="M352.0 256.0 Q403.6 245.0 428.2 300.0"/><path d="M352.0 256.0 Q335.7 306.2 275.8 300.0"/></g>
+  <circle cx="352" cy="256" r="84.7" fill="none" stroke="#0b4f8a" stroke-width="6.6"/>
+</svg>
