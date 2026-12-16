@@ -14,7 +14,6 @@ Site: https://willow0305.github.io/torneio-volei/
 - Cadastrar os times de uma vez (colando a lista, um por linha), com comissão técnica e jogadores (camisa, data de nascimento e posição).
 - Recolher só as fichas de inscrição, sem montar torneio (**+ Novo → Coleta de fichas**), para jogos escolares, ligas ou amistosos. Eu escolho o que a ficha pede além do nome: número da camisa, data de nascimento, posição e comissão técnica (em categoria por idade, a data de nascimento é sempre pedida). O técnico recebe o link, preenche só esses campos, e a ficha em PDF sai com as mesmas colunas. Se depois os times forem jogar entre si, a coleta vira torneio com um toque, sem perder nada. A escolha de campos também existe nos torneios, em ⚙ Ajustes → Inscrições.
 - Colocar o escudo de cada time, se quiser. A imagem é reduzida para um escudo pequeno e aparece nas listas, chaves, jogos, classificação, mata-mata e no PDF. Time sem escudo mostra as iniciais.
-- Cobrar inscrição, se for o caso. Informo o valor, a chave Pix e o nome de quem recebe; a ficha do técnico mostra isso com um botão para copiar a chave. O app não recebe pagamento nenhum: o técnico marca "já paguei" e me manda o comprovante, e eu confirmo cada time. Antes do sorteio, o app avisa quem ainda está pendente.
 - Escolher o formato:
   - todos contra todos, com returno opcional;
   - chaves e depois mata-mata;
@@ -33,7 +32,7 @@ Site: https://willow0305.github.io/torneio-volei/
   - **PDF da ficha:** depois de importar (ou a qualquer momento, no botão 📄 PDF do time), sai a ficha em PDF com os dados do torneio, comissão, jogadores e campos de assinatura. O técnico também pode baixar o PDF da ficha que preencheu. Tudo é gerado no aparelho, sem internet.
   - **Torneio inteiro:** com o código `TORNEIO1:` eu passo o torneio do computador para o celular e vice-versa.
 - Receber inscrições online (opcional, precisa de internet). O técnico preenche pelo link e toca em "Enviar inscrição". A ficha chega em 📥 Fichas recebidas, onde eu vejo o que mudou e aceito ou recuso. Também dá para encerrar e reabrir as inscrições e trocar o link de um time.
-- Cobrar a inscrição por Pix (precisa da conta e da inscrição online). A ficha do técnico mostra o valor e a minha chave Pix com um botão para copiar; o técnico marca "Já paguei" e eu confirmo cada time, com aviso de quem está pendente antes do sorteio. O app não recebe dinheiro: o pagamento vai direto para quem organiza. A chave fica num documento que só a minha conta consegue mudar, então quem tiver o link de um time não consegue trocá-la (na versão 0.5.0 conseguia, por isso a cobrança tinha saído).
+- Cobrar a inscrição por Pix (precisa da conta e da inscrição online). A ficha do técnico mostra o valor e a minha chave Pix com um botão para copiar; o técnico marca "Já paguei" e eu confirmo cada time, com aviso de quem está pendente antes do sorteio. O app não recebe dinheiro: o pagamento vai direto para quem organiza. A chave fica guardada de um jeito que só a minha conta consegue mudar: quem tiver o link de um time não consegue trocá-la.
 - Entrar com a conta do Google, se quiser, para ter backup automático dos torneios e usar o mesmo torneio no celular e no computador. Cada mudança vai para a conta sozinha; se o mesmo torneio mudar em dois aparelhos sem internet, o app pergunta qual versão manter (ou fica com as duas). No Windows, o login abre no navegador do sistema e volta para o app. Em computador emprestado, dá para sair e apagar os torneios do aparelho. Sem conta, nada muda.
 - Usar tema claro, escuro ou automático, no botão do topo.
 - Fazer backup em arquivo `.json`, imprimir e compartilhar a classificação.
@@ -54,7 +53,7 @@ Baixe o `G-Torneio-x.y.z.exe` na página de [Releases](https://github.com/Willow
 2. **Sem garantia.** Ofereço o app do jeito que ele está. Confira sorteio, tabela, placares e classificação, e mantenha um backup (⚙ Ajustes → Exportar backup).
 3. **Responsabilidade de quem organiza.** Quem cria o torneio responde pelo que cadastra e pelas fichas que aceita, e define as regras da competição (categoria, limites de inscrição, critérios de desempate).
 4. **Dados pessoais (LGPD).**
-   - Os torneios ficam salvos só no aparelho de quem organiza.
+   - Os torneios ficam salvos no aparelho de quem organiza. Quem entra com a conta do Google também tem uma cópia de backup no Firebase (São Paulo), que só a própria conta consegue ler; ao excluir um torneio, a cópia também é apagada.
    - Na inscrição online, a ficha passa por um servidor do Google (Firebase, em São Paulo) só enquanto as inscrições estão abertas. Ela sai do servidor quando é aceita ou recusada, e tudo é apagado quando as inscrições são encerradas.
    - Peça só o necessário: nome, número, data de nascimento e posição.
    - Para atletas menores de idade, o técnico ou o clube que envia a ficha precisa da autorização dos pais ou responsáveis.
