@@ -73,7 +73,7 @@ Distribuo o código sob a [PolyForm Noncommercial License 1.0.0](LICENSE.md). Vo
 ## Contato
 
 - Sugestões e problemas: abra um *Issue* em [github.com/Willow0305/torneio-volei/issues](https://github.com/Willow0305/torneio-volei/issues).
-- E-mail: williamnascimentoacre2015@gmail.com
+- E-mail: 
 
 ## O que pretendo fazer
 
