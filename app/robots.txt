@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://willow0305.github.io/torneio-volei/sitemap.xml

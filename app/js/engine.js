@@ -132,6 +132,56 @@
     return f;
   }
 
+  // ---------- modalidade ----------
+  /**
+   * Quadra (6 em quadra), quarteto (4 em quadra) e praia (duplas). Ao escolher a modalidade no
+   * assistente, o app preenche os limites da ficha, o que ela pede e os pontos das partidas.
+   * Depois, tudo pode ser mudado em Ajustes.
+   */
+  const MODALITIES = {
+    quadra: {
+      label: 'Vôlei de quadra', short: 'Quadra', desc: '6 em quadra, com líbero. Sets de 25 pontos.',
+      roster: { maxPlayers: 14, maxLiberos: 2, minPlayers: 6, maxStaff: null },
+      fields: { position: true, staff: true },
+      settings: { setsToWin: 2, setPoints: 25, tiebreakPoints: 15, stageSets: { ko: 0, semi: 2, final: 2 } },
+    },
+    quarteto: {
+      label: 'Quarteto', short: 'Quarteto', desc: '4 em quadra, sem líbero, com até 2 reservas. Sets de 25 pontos.',
+      roster: { maxPlayers: 6, maxLiberos: 0, minPlayers: 4, maxStaff: null },
+      fields: { position: false, staff: true },
+      settings: { setsToWin: 2, setPoints: 25, tiebreakPoints: 15, stageSets: { ko: 0, semi: 2, final: 2 } },
+    },
+    praia: {
+      label: 'Vôlei de praia', short: 'Praia', desc: 'Duplas com técnico. Melhor de 3 sets de 21 pontos, tie-break de 15.',
+      roster: { maxPlayers: 2, maxLiberos: 0, minPlayers: 2, maxStaff: 1 }, // comissão técnica: só o técnico
+      fields: { position: false, staff: true },
+      settings: { setsToWin: 2, setPoints: 21, tiebreakPoints: 15, stageSets: { ko: 0, semi: 0, final: 0 } },
+    },
+  };
+
+  const modalityOf = (t) => (t && MODALITIES[t.modality] ? t.modality : 'quadra');
+
+  /** Troca a modalidade e preenche os padrões dela (o prazo das inscrições e o resto ficam). */
+  function applyModality(t, mod) {
+    const m = MODALITIES[mod] || MODALITIES.quadra;
+    t.modality = MODALITIES[mod] ? mod : 'quadra';
+    t.roster = Object.assign({}, t.roster || {}, m.roster);
+    t.fields = Object.assign(normalizeFields(t.fields), m.fields);
+    t.settings = Object.assign({}, t.settings || {}, m.settings, { stageSets: Object.assign({}, m.settings.stageSets) });
+    return t;
+  }
+
+  // ---------- registro de uso (conta) ----------
+  /** Quantos torneios, times e jogos há no aparelho. Só números: nada dos atletas. */
+  function usageCounts(list) {
+    const ts = Array.isArray(list) ? list : [];
+    return {
+      tor: ts.length,
+      times: ts.reduce((n, t) => n + ((t && t.teams) || []).length, 0),
+      jogos: ts.reduce((n, t) => n + ((t && t.matches) || []).filter((m) => m && !m.bye).length, 0),
+    };
+  }
+
   /** Coleta de fichas vira torneio (os times e as fichas continuam). */
   function toTournament(t) {
     t.kind = 'torneio';
@@ -144,6 +194,7 @@
       id: uid(),
       name: name || 'Novo torneio',
       kind: 'torneio', // 'torneio' | 'fichas' (só coleta de fichas de inscrição, sem jogos)
+      modality: 'quadra', // 'quadra' | 'quarteto' | 'praia'
       date: '',
       place: '',
       createdAt: Date.now(),
@@ -161,7 +212,7 @@
         // sets para vencer em cada fase do mata-mata; 0 = igual à fase anterior
         stageSets: { ko: 0, semi: 0, final: 0 },
         // ordem dos jogos da fase de chaves: 'group' (por chave e rodada) | 'mixed' (intercalada, numerada)
-        gameOrder: 'group',
+        gameOrder: 'mixed',
         startTime: '', // horário de início dos jogos (opcional, HH:MM)
         manualOrder: null, // ordem numerada mudada à mão pelo anfitrião (ids dos jogos) ou null = automática
       },
@@ -192,8 +243,9 @@
 
   // ---------- limpeza de dados vindos de fora (backup, código, link) ----------
   // Tudo o que chega por importação é tratado como não confiável: cada campo volta com tipo e
-  // formato garantidos. Ids só podem ter letras, números, "_" e "-" (vão para atributos HTML).
-  const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+  // formato garantidos. Ids só podem ter letras, números, "_" e "-" (vão para atributos HTML), e não
+  // podem ser nomes especiais de objetos do JavaScript (viram outro id ao importar).
+  const ID_RE = /^(?!(?:__proto__|constructor|prototype)$)[A-Za-z0-9_-]{1,64}$/;
   const KEY_RE = /^[A-Za-z0-9_-]{32,64}$/;
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   const TIME_RE = /^\d{2}:\d{2}$/;
@@ -217,6 +269,36 @@
         birthDate: pat(x.birthDate, DATE_RE),
         position: POSITIONS.includes(x.position) ? x.position : '',
       }));
+  }
+
+  // ---------- atletas menores de idade (LGPD) ----------
+  /** Menor de 18 anos na data today (AAAA-MM-DD). Sem data de nascimento: false. */
+  function isMinor(birthDate, today) {
+    if (!DATE_RE.test(birthDate || '') || !DATE_RE.test(today || '')) return false;
+    return birthDate > `${Number(today.slice(0, 4)) - 18}${today.slice(4)}`;
+  }
+
+  /**
+   * Há menores na lista? Em categoria de base (minYear), quem está sem data também conta se a
+   * categoria for de menores: deixar a data em branco não dispensa a autorização.
+   */
+  function hasMinors(players, today, minYear) {
+    const young = !!minYear && minYear > Number(String(today).slice(0, 4)) - 18;
+    return (players || []).some((p) => (DATE_RE.test(p.birthDate || '') ? isMinor(p.birthDate, today) : young));
+  }
+
+  /** Momento em que o técnico declarou ter a autorização dos pais ('' = não declarou). */
+  function consentOf(reg) {
+    return isObj(reg) && reg.minorsOk === true ? pat(reg.minorsAt, ISO_RE).slice(0, 30) : '';
+  }
+
+  const hasAthletes = (t) => t.teams.some((tm) => (tm.players || []).length > 0);
+
+  /** Apaga os dados dos atletas. Times, comissão técnica, jogos, placares e classificação ficam. */
+  function clearAthletes(t) {
+    t.teams.forEach((tm) => { tm.players = []; });
+    t.privacyAsked = true;
+    return t;
   }
 
   /** Comissão técnica e jogadores de uma ficha recebida (código, link ou servidor). */
@@ -247,6 +329,7 @@
       createdAt: numOr(t.createdAt, Date.now()),
       version: 1,
       kind: t.kind === 'fichas' ? 'fichas' : 'torneio',
+      modality: modalityOf(t), // torneios de antes da 0.8 são de quadra
       fields: normalizeFields(t.fields),
     };
     if (t.updatedAt !== undefined) out.updatedAt = numOr(t.updatedAt, out.createdAt);
@@ -272,6 +355,14 @@
       extraQualifiers: intIn(f.extraQualifiers, 0, 64, 0), knockout: f.knockout !== false, thirdPlace: f.thirdPlace !== false,
     };
     if (isObj(t.online)) out.online = { enabled: t.online.enabled === true, open: t.online.open === true };
+    if (t.privacyAsked === true) out.privacyAsked = true; // já respondeu se apaga os dados dos atletas
+    // link para a arbitragem: a chave e a conta dona (só ela atualiza e encerra)
+    if (isObj(t.arb) && KEY_RE.test(t.arb.key || '') && /^[A-Za-z0-9]{1,128}$/.test(t.arb.own || '')) {
+      out.arb = { key: t.arb.key, own: t.arb.own };
+      if (pat(t.arb.exp, DATE_RE)) out.arb.exp = t.arb.exp; // validade gravada no servidor
+      // dados dos atletas apagados com o link de outra conta: sai do ar quando ela entrar
+      if (t.arb.closePending === true) out.arb.closePending = true;
+    }
     out.phase = ['setup', 'groups', 'knockout'].includes(t.phase) ? t.phase : 'setup';
     // times
     out.teams = (Array.isArray(t.teams) ? t.teams : []).filter(isObj).slice(0, 256).map((tm) => {
@@ -281,10 +372,12 @@
       x.players = r.players;
       if (tm.logo !== undefined) x.logo = tm.logo; // conferido no migrate (isLogo)
       if (isObj(tm.payment)) x.payment = { confirmed: tm.payment.confirmed === true, confirmedAt: pat(tm.payment.confirmedAt, ISO_RE), claimedAt: pat(tm.payment.claimedAt, ISO_RE) };
+      if (isObj(tm.consent) && pat(tm.consent.at, ISO_RE)) x.consent = { at: tm.consent.at.slice(0, 30) };
       if (isObj(tm.online) && KEY_RE.test(tm.online.key || '')) {
         x.online = { key: tm.online.key, rev: str(tm.online.rev, 40), acceptedAt: pat(tm.online.acceptedAt, ISO_RE) };
         // conta dona do documento online (só ela muda os dados da ficha, como a chave Pix)
         if (/^[A-Za-z0-9]{1,128}$/.test(tm.online.own || '')) x.online.own = tm.online.own;
+        if (pat(tm.online.exp, DATE_RE)) x.online.exp = tm.online.exp; // validade gravada no servidor
       }
       return x;
     });
@@ -389,12 +482,16 @@
   /** Limites com valores válidos (número inteiro 0–99 ou null = sem limite). */
   function normalizeLimits(l) {
     l = l || {};
-    return {
+    const out = {
       maxPlayers: limitValue(l.maxPlayers),
       maxLiberos: limitValue(l.maxLiberos),
       minPlayers: limitValue(l.minPlayers),
       deadline: /^\d{4}-\d{2}-\d{2}$/.test(l.deadline || '') ? l.deadline : '',
     };
+    // Pessoas na comissão técnica (praia: só o técnico). Só aparece quando há limite.
+    const ms = limitValue(l.maxStaff);
+    if (ms) out.maxStaff = ms;
+    return out;
   }
 
   /**
@@ -420,15 +517,61 @@
     return out;
   }
 
+  // ---------- conferência da ficha (técnico e organizador) ----------
+  /** Máximo de uma ficha (decisão do dono). O app guarda até 60/30, para não cortar dados antigos. */
+  const FORM_MAX_PLAYERS = 25;
+  const FORM_MAX_STAFF = 10;
+
+  const realDate = (s) => {
+    if (!DATE_RE.test(s)) return false;
+    const d = new Date(s + 'T00:00:00Z');
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s; // 2010-02-31 não existe
+  };
+
+  /**
+   * Problemas que impedem aceitar uma ficha, iguais para quem preenche e para quem recebe (um código
+   * montado à mão não passa só porque o aparelho do técnico foi pulado). Recebe a lista crua.
+   * today = AAAA-MM-DD. Devolve textos de erro (lista vazia = ok).
+   */
+  function rosterProblems(players, staff, today) {
+    const list = (Array.isArray(players) ? players : []).filter((p) => isObj(p) && str(p.name).trim());
+    const crew = (Array.isArray(staff) ? staff : []).filter((s) => isObj(s) && str(s.name).trim());
+    const out = [];
+    const short = (n) => { const s = String(n).trim(); return s.length > 30 ? s.slice(0, 30) + '…' : s; };
+    if (list.length > FORM_MAX_PLAYERS) out.push(`São ${list.length} jogadores; a ficha aceita no máximo ${FORM_MAX_PLAYERS}.`);
+    if (crew.length > FORM_MAX_STAFF) out.push(`São ${crew.length} na comissão técnica; a ficha aceita no máximo ${FORM_MAX_STAFF}.`);
+    const nums = new Map();
+    list.forEach((p) => {
+      const name = String(p.name);
+      if (name.trim().length > 80) out.push(`${short(name)}: nome com mais de 80 letras.`);
+      const raw = p.number;
+      if (raw !== null && raw !== undefined && raw !== '') {
+        const n = Number(raw);
+        if (!(Number.isInteger(n) && n >= 0 && n <= 99)) out.push(`${short(name)}: o número da camisa deve ser de 0 a 99.`);
+        else if (nums.has(n)) out.push(`Camisa ${n} repetida (${short(nums.get(n))} e ${short(name)}).`);
+        else nums.set(n, name);
+      }
+      const b = p.birthDate;
+      if (b !== undefined && b !== null && b !== '' && (!realDate(String(b)) || b < '1900-01-01' || b > today)) {
+        out.push(`${short(name)}: data de nascimento inválida (${String(b).slice(0, 20)}).`);
+      }
+    });
+    crew.forEach((s) => { if (String(s.name).trim().length > 80) out.push(`${short(s.name)}: nome com mais de 80 letras.`); });
+    return out;
+  }
+
   /** Texto curto dos limites, para mostrar na ficha e nos ajustes. */
   function limitsText(limits) {
     const l = normalizeLimits(limits);
     const parts = [];
-    if (l.minPlayers !== null && l.maxPlayers !== null) parts.push(`de ${l.minPlayers} a ${l.maxPlayers} jogadores`);
+    if (l.minPlayers !== null && l.minPlayers === l.maxPlayers) parts.push(`${l.maxPlayers} ${l.maxPlayers === 1 ? 'jogador' : 'jogadores'}`);
+    else if (l.minPlayers !== null && l.maxPlayers !== null) parts.push(`de ${l.minPlayers} a ${l.maxPlayers} jogadores`);
     else if (l.maxPlayers !== null) parts.push(`até ${l.maxPlayers} jogadores`);
     else if (l.minPlayers !== null) parts.push(`pelo menos ${l.minPlayers} jogadores`);
     if (l.maxLiberos === 0) parts.push('sem líbero');
     else if (l.maxLiberos !== null) parts.push(`no máximo ${l.maxLiberos} ${l.maxLiberos === 1 ? 'líbero' : 'líberos'}`);
+    if (l.maxStaff === 1) parts.push('comissão técnica só com o técnico');
+    else if (l.maxStaff) parts.push(`até ${l.maxStaff} na comissão técnica`);
     return parts.join(', ');
   }
 
@@ -456,10 +599,12 @@
     return categoryRefYear(t) - (lim - 1);
   }
 
-  function categoryText(t) {
+  /** Categoria em texto. Fora da quadra, começa pela modalidade (a não ser com noMod). */
+  function categoryText(t, noMod) {
     const c = t.category || {};
     const y = minBirthYear(t);
     const parts = [];
+    if (!noMod && modalityOf(t) !== 'quadra') parts.push(MODALITIES[modalityOf(t)].label);
     const g = c.gender ? GENDERS[c.gender] : '';
     const label = [c.label, g && !String(c.label || '').toLowerCase().includes(g.toLowerCase()) ? g : ''].filter(Boolean).join(' ');
     if (label) parts.push(label);
@@ -711,7 +856,9 @@
   }
 
   function groupName(i, total) {
-    return total === 1 ? 'Geral' : 'Chave ' + String.fromCharCode(65 + i);
+    // A..Z, depois AA, AB... (antes, da 27ª chave em diante saíam "Chave [", "Chave \"...)
+    const letters = (n) => (n < 26 ? '' : letters(Math.floor(n / 26) - 1)) + String.fromCharCode(65 + (n % 26));
+    return total === 1 ? 'Geral' : 'Chave ' + letters(i);
   }
 
   /**
@@ -751,9 +898,18 @@
     return matches.some((m) => !m.bye && (m.wo || (m.sets || []).some((s) => s && (!isBlank(s[0]) || !isBlank(s[1])))));
   }
 
-  function startGroups(t, rng) {
+  /** Chaves montadas pelo organizador: começa com os times na ordem da lista (1ª chave, 2ª chave, ...), sem sorteio. */
+  function manualGroups(t) {
+    const G = Math.max(1, Math.min(t.format.numGroups, Math.floor(t.teams.length / 2)));
+    const groups = Array.from({ length: G }, (_, i) => ({ name: groupName(i, G), teamIds: [] }));
+    t.teams.forEach((tm, i) => groups[i % G].teamIds.push(tm.id));
+    return groups;
+  }
+
+  /** Começa a fase de chaves: sorteada (padrão) ou montada pelo organizador (manual = true). */
+  function startGroups(t, rng, manual) {
     if (t.teams.length < 2) throw new Error('Cadastre pelo menos 2 times.');
-    t.groups = drawGroups(t, rng);
+    t.groups = manual ? manualGroups(t) : drawGroups(t, rng);
     t.matches = buildGroupMatches(t);
     t.settings.manualOrder = null;
     t.bracket = null;
@@ -1027,22 +1183,45 @@
   }
 
   // ---------- inscrição online ----------
-  /** Chave aleatória de 192 bits (32 caracteres), impossível de adivinhar. */
-  function newKey() {
+  /**
+   * Chave aleatória de 192 bits (32 caracteres), impossível de adivinhar. Com prefix (o carimbo da
+   * conta, 16 caracteres), fica com 48: é o formato que o servidor aceita para criar links desde a 0.8.
+   */
+  function newKey(prefix) {
     const bytes = new Uint8Array(24);
     if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(bytes);
     else require('crypto').randomFillSync(bytes);
-    return bytesToB64Url(bytes);
+    return (prefix || '') + bytesToB64Url(bytes);
+  }
+
+  /**
+   * Carimbo da conta: os 16 primeiros caracteres (hexadecimais) do SHA-256 do uid. As regras do
+   * servidor calculam o mesmo e só deixam criar um link numa chave que comece com o carimbo de quem cria.
+   */
+  async function ownerStamp(uid) {
+    const text = String(uid || '');
+    let hex;
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder === 'function') {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+      hex = Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+    } else hex = require('crypto').createHash('sha256').update(text, 'utf8').digest('hex');
+    return hex.slice(0, 16);
+  }
+
+  /** A chave foi criada pela conta own? (carimbo dela + 32 caracteres) */
+  async function keyOwnedBy(key, own) {
+    if (typeof key !== 'string' || key.length !== 48 || !/^[A-Za-z0-9]{1,128}$/.test(own || '')) return false;
+    return key.slice(0, 16) === await ownerStamp(own);
   }
 
   function onlineOpen(t) {
     return !!(t.online && t.online.enabled && t.online.open);
   }
 
-  /** Garante a chave online do time; devolve true se criou uma nova. */
-  function ensureTeamKey(team) {
+  /** Garante a chave online do time (com o carimbo da conta, se houver); devolve true se criou uma nova. */
+  function ensureTeamKey(team, prefix) {
     if (team.online && team.online.key) return false;
-    team.online = { key: newKey(), rev: '', acceptedAt: '' };
+    team.online = { key: newKey(prefix), rev: '', acceptedAt: '' };
     return true;
   }
 
@@ -1120,6 +1299,62 @@
   function shortUrl(key, base) {
     const root = String(base || PUBLIC_URL).replace(/#.*$/, '').replace(/index\.html$/, '');
     return root + '#/f/' + key;
+  }
+
+  // ---------- link para a arbitragem (só leitura) ----------
+  // Mostra os times, a comissão técnica e o número e o nome dos jogadores. Não leva data de
+  // nascimento nem posição (LGPD: só o necessário para conferir quem está em quadra).
+  const REFEREE_PREFIX = 'ARB1:';
+
+  function refereeUrl(key, base) {
+    const root = String(base || PUBLIC_URL).replace(/#.*$/, '').replace(/index\.html$/, '');
+    return root + '#/a/' + key;
+  }
+
+  /** Jogadores por número (sem número no fim), mantendo a ordem do cadastro entre iguais. */
+  function byNumber(list) {
+    return list.map((p, i) => [p, i]).sort((x, y) => {
+      const a = x[0].number;
+      const b = y[0].number;
+      if (a === b) return x[1] - y[1];
+      if (a === null) return 1;
+      if (b === null) return -1;
+      return a - b;
+    }).map(([p]) => p);
+  }
+
+  function makeReferee(t) {
+    return {
+      v: 1,
+      name: t.name, date: t.date || '', place: t.place || '', cat: categoryText(t),
+      teams: t.teams.map((tm) => ({
+        name: tm.name,
+        staff: (tm.staff || []).map((s) => ({ name: s.name, role: s.role })),
+        players: byNumber((tm.players || []).map((p) => ({ number: Number.isInteger(p.number) ? p.number : null, name: p.name }))),
+      })),
+    };
+  }
+
+  function encodeReferee(obj) {
+    return REFEREE_PREFIX + toB64Url(JSON.stringify(obj));
+  }
+
+  /** O conteúdo vem do servidor: só passam campos conhecidos, já limpos. */
+  function decodeReferee(s) {
+    let o = null;
+    const raw = String(s || '');
+    try { if (raw.startsWith(REFEREE_PREFIX) && raw.length < 200000) o = JSON.parse(fromB64Url(raw.slice(REFEREE_PREFIX.length))); } catch (e) { /* conteúdo estragado */ }
+    if (!isObj(o) || !Array.isArray(o.teams)) throw new Error('Os dados deste link estão incompletos.');
+    return {
+      v: 1,
+      name: str(o.name, 120).trim() || 'Torneio', date: pat(o.date, DATE_RE), place: str(o.place, 120), cat: str(o.cat, 120),
+      teams: o.teams.filter(isObj).slice(0, 256).map((tm) => ({
+        name: str(tm.name, 80).trim() || 'Time',
+        staff: cleanStaff(tm.staff),
+        players: (Array.isArray(tm.players) ? tm.players : []).filter((p) => isObj(p) && str(p.name).trim()).slice(0, 60)
+          .map((p) => ({ number: p.number === null ? null : intIn(p.number, 0, 999, null), name: str(p.name, 80) })),
+      })),
+    };
   }
 
   // ---------- torneio inteiro por código (PC <-> celular, sem internet) ----------
@@ -1369,11 +1604,11 @@
 
 
   const api = {
-    newKey, onlineOpen, ensureTeamKey, rosterDiff,
+    newKey, ownerStamp, keyOwnedBy, onlineOpen, ensureTeamKey, rosterDiff, isMinor, hasMinors, consentOf, hasAthletes, clearAthletes,
     parseMoney, fmtMoney, normalizePayment, paymentOn, paymentStatus, unpaidTeams, isLogo, initials, orderGroupMatches, moveGame, sanitizeTournament, cleanRoster, FIELDS, defaultFields, normalizeFields, fieldsOf, toTournament,
-    GENDERS, normalizeLimits, rosterCheck, limitsText, deadlinePassed, nextSteps,
+    MODALITIES, modalityOf, applyModality, usageCounts, GENDERS, normalizeLimits, rosterCheck, rosterProblems, FORM_MAX_PLAYERS, FORM_MAX_STAFF, limitsText, deadlinePassed, nextSteps,
     STAFF_ROLES, criteriaOrder, criteriaLabel, migrate, categoryRefYear, minBirthYear, categoryText,
-    playerEligibility, eligibilityByYear, stageOf, setsToWinFor, rulesFor, summary, setsLabel, makeInvite, encodeInvite, decodeInvite, inviteBody, inviteUrl, shortUrl, PUBLIC_URL, packTournament, unpackTournament, MAX_TOURNAMENT_JSON,
+    playerEligibility, eligibilityByYear, stageOf, setsToWinFor, rulesFor, summary, setsLabel, makeInvite, encodeInvite, decodeInvite, inviteBody, inviteUrl, shortUrl, PUBLIC_URL, refereeUrl, makeReferee, encodeReferee, decodeReferee, packTournament, unpackTournament, MAX_TOURNAMENT_JSON,
     uid, shuffle, ratio, POSITIONS, CRITERIA, CRITERIA_PRESETS, CROSS_ORDER, CROSS_LABELS, crossOrder,
     newTournament, newTeam, newMatch, maxSets, isTiebreakSet, validateSet, matchSummary, matchPoints,
     computeStats, rankTeams, roundRobin, drawGroups, buildGroupMatches, hasResults, startGroups, moveTeam,

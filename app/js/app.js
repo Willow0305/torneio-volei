@@ -9,6 +9,7 @@
   const modal = document.getElementById('modal');
   const modalBody = document.getElementById('modalBody');
 
+  const HOME_TITLE = document.title; // o título do index.html é o que o Google mostra
   let cloudReady = false; // a conta só começa depois de o app montar (ver cloudSoon)
   let synced = new Map(); // ver save()
   let lastRaw = null;
@@ -73,7 +74,7 @@
       localStorage.setItem(KEY, raw);
       markSynced(raw);
       saveAlert('');
-      if (cloudReady) cloudSoon();
+      if (cloudReady) { cloudSoon(); arbSoon(); }
     } catch (e) {
       const full = e && (e.name === 'QuotaExceededError' || e.code === 22);
       saveAlert(full ? 'O armazenamento do navegador está cheio. Exclua torneios antigos (faça backup antes) ou remova escudos.' : String(e && e.message));
@@ -119,6 +120,7 @@
     const y = window.scrollY;
     render();
     window.scrollTo(0, y);
+    refreshPanel(); // janela da inscrição online ou da arbitragem aberta: mostra o estado novo
   }
 
   // ---------- utilitários ----------
@@ -126,6 +128,40 @@
   const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+  // ---------- versão, aparelho e sugestões ----------
+  /** Versão do app. A cada versão nova, trocar aqui e no package.json (um teste confere os dois). */
+  const APP_VERSION = '0.8.0';
+  /** 'windows' (app do Windows), 'celular' (celular ou tablet) ou 'computador' (navegador no computador). */
+  function platform() {
+    if (window.gtDesktop && typeof window.gtDesktop.login === 'function') return 'windows';
+    const ua = navigator.userAgent || '';
+    const uad = navigator.userAgentData;
+    const mobile = uad && typeof uad.mobile === 'boolean' && uad.mobile ? true : /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    return mobile ? 'celular' : 'computador';
+  }
+  const PLAT_LABEL = { celular: 'Celular ou tablet', computador: 'Computador (navegador)', windows: 'App do Windows (.exe)' };
+
+  /**
+   * Formulário do Google para sugestões e problemas. Em FEEDBACK.form vai o endereço do formulário
+   * (o que termina em /viewform); em ver e dev, os códigos entry.NNN das perguntas "Versão do app" e
+   * "Aparelho", que o app preenche sozinho. Vazio = o botão não aparece.
+   */
+  const FEEDBACK = {
+    form: 'https://docs.google.com/forms/d/e/1FAIpQLScshwn57sml1M6pScwlHrCmX8uUQfeHDxD4gLVFIHFRLPAyvg/viewform',
+    // "Descreva a sugestão ou problema": sem perguntas próprias para versão e aparelho, eles vão no começo dela
+    msg: 'entry.1920526747',
+    ver: '',
+    dev: '',
+  };
+  function feedbackUrl() {
+    if (!/^https:\/\/docs\.google\.com\/forms\/d\/e\/[A-Za-z0-9_-]+\/viewform$/.test(FEEDBACK.form)) return '';
+    const q = [['usp', 'pp_url']];
+    if (FEEDBACK.ver) q.push([FEEDBACK.ver, APP_VERSION]);
+    if (FEEDBACK.dev) q.push([FEEDBACK.dev, PLAT_LABEL[platform()]]);
+    if (FEEDBACK.msg && !(FEEDBACK.ver && FEEDBACK.dev)) q.push([FEEDBACK.msg, `(G-Torneio ${APP_VERSION} · ${PLAT_LABEL[platform()]})\n\n`]);
+    return `${FEEDBACK.form}?${q.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`;
+  }
 
   function toast(msg) {
     const el = document.getElementById('toast');
@@ -141,7 +177,13 @@
   }
 
   function todayIso() {
-    const d = new Date();
+    return localDay(Date.now());
+  }
+
+  /** Dia (AAAA-MM-DD) no fuso deste aparelho. Horas em ISO vêm em UTC: às 22h no Brasil já é o dia seguinte. */
+  function localDay(when) {
+    const d = new Date(when);
+    if (Number.isNaN(d.getTime())) return '';
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
@@ -260,39 +302,138 @@
     return { fields: f };
   }
 
-  /** Anota no time que o documento online é desta conta (o Pix só aparece em documento com dono). */
-  function markOwner(key, uid) {
+  /** Anota no time (no salvo e no rascunho dos ajustes) dados do documento online: dono, validade. */
+  function noteOnline(key, fields) {
     let hit = false;
-    db.tournaments.forEach((t) => t.teams.forEach((tm) => { if (tm.online && tm.online.key === key && tm.online.own !== uid) { tm.online.own = uid; hit = true; } }));
-    if (aj && aj.draft) aj.draft.teams.forEach((tm) => { if (tm.online && tm.online.key === key) tm.online.own = uid; });
+    const apply = (tm, count) => {
+      if (!tm.online || tm.online.key !== key) return;
+      Object.keys(fields).forEach((k) => { if (tm.online[k] !== fields[k]) { tm.online[k] = fields[k]; if (count) hit = true; } });
+    };
+    db.tournaments.forEach((t) => t.teams.forEach((tm) => apply(tm, true)));
+    if (aj && aj.draft) aj.draft.teams.forEach((tm) => apply(tm, false));
     if (hit) save();
   }
 
+  const LOGIN_ONLINE = 'Para usar a inscrição online, entre na sua conta do Google (botão 👤 no topo).';
+
+  /** Carimbo da conta (16 caracteres do SHA-256 do uid): o começo das chaves que ela cria. */
+  const stamps = new Map();
+  async function myStamp() {
+    const me = window.GTConta && window.GTConta.info();
+    if (!me) return null;
+    if (!stamps.has(me.uid)) stamps.set(me.uid, await VB.ownerStamp(me.uid));
+    return stamps.get(me.uid);
+  }
+
+  // ---------- validade dos documentos no servidor (TTL) ----------
+  // Cada link guarda uma validade (exp): 30 dias depois da data do torneio, ou de hoje se já passou.
+  // Enquanto o organizador usa o torneio, a validade é renovada (no máximo uma vez por semana). Quando ele
+  // para, o Firestore apaga o documento sozinho (política de TTL no campo exp).
+  const EXP_DAYS = 30;
+  function addDays(day, n) {
+    const d = new Date(day + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+  const expDay = (t) => addDays([todayIso(), (t && t.date) || ''].sort().pop(), EXP_DAYS);
+  /** A validade gravada ainda serve? (no máximo 7 dias atrás da que valeria hoje) */
+  const expFresh = (stored, t) => !!stored && stored >= addDays(expDay(t), -7);
+  const fbTs = (day) => ({ timestampValue: `${day}T23:59:59Z` });
+
   /**
-   * Cria o documento do time com os dados que abrem a ficha (inv = código FICHA1).
-   * Se já existir, só atualiza esses dados (nome, categoria, limites, jogadores podem ter mudado).
+   * Cria o documento do time com os dados que abrem a ficha (inv = código FICHA1), em nome da conta.
+   * Se já existir, atualiza esses dados (nome, categoria, limites, Pix...) e a validade, e o reabre.
    */
   // Gravações em andamento por chave: apagar espera por elas. Sem isso, uma criação lenta que chega ao
   // servidor depois do apagar ressuscitaria um link desativado (novo link / inscrições encerradas).
   const fbBusy = new Map();
-  function fbCreate(key, inv) {
-    const job = fbCreateNow(key, inv);
+  function fbCreate(key, inv, exp) {
+    const job = fbCreateNow(key, inv, exp);
     fbBusy.set(key, job);
     const done = () => { if (fbBusy.get(key) === job) fbBusy.delete(key); };
     job.then(done, done);
     return job;
   }
 
-  async function fbCreateNow(key, inv) {
-    // Organizador com conta: o documento nasce com dono, e só essa conta muda a ficha (e o Pix) depois.
+  async function fbCreateNow(key, inv, exp) {
+    // Desde a 0.8 só cria com conta: o documento nasce com dono, e só essa conta muda a ficha (e o Pix).
     const auth = await fbAuth();
+    if (!auth) throw fbError('auth', LOGIN_ONLINE);
+    const body = fbFields(null, '', '', inv, auth.uid);
+    if (exp) body.fields.exp = fbTs(exp);
     try {
-      await fbFetch(`${FB.base}?documentId=${key}&key=${FB.apiKey}`, { method: 'POST', body: JSON.stringify(fbFields(null, '', '', inv, auth && auth.uid)) }, auth && auth.tok);
-      if (auth) markOwner(key, auth.uid);
+      await fbFetch(`${FB.base}?documentId=${key}&key=${FB.apiKey}`, { method: 'POST', body: JSON.stringify(body) }, auth.tok);
+      noteOnline(key, exp ? { own: auth.uid, exp } : { own: auth.uid });
     } catch (e) {
       if (e.kind !== 'exists') throw e;
-      if (inv) {
-        await fbFetch(`${FB.base}/${key}?key=${FB.apiKey}&currentDocument.exists=true&updateMask.fieldPaths=inv`, { method: 'PATCH', body: JSON.stringify({ fields: { inv: fbStr(inv) } }) }, auth && auth.tok);
+      // Já existe: atualiza os dados e a validade; closed fica de fora do corpo, então sai (reabre).
+      const fields = { inv: fbStr(inv) };
+      if (exp) fields.exp = fbTs(exp);
+      const mask = Object.keys(fields).concat('closed').map((f) => `&updateMask.fieldPaths=${f}`).join('');
+      await fbFetch(`${FB.base}/${key}?key=${FB.apiKey}&currentDocument.exists=true${mask}`, { method: 'PATCH', body: JSON.stringify({ fields }) }, auth.tok);
+      if (exp) noteOnline(key, { exp });
+    }
+  }
+
+  /**
+   * Garante o documento online do time, criando a chave se faltar. Chave antiga (sem o carimbo desta
+   * conta) cujo documento não existe mais: o servidor não deixa recriar nela, então o time ganha uma
+   * chave nova. Devolve true se a chave mudou (o link enviado antes deixa de valer).
+   */
+  async function openTeamDoc(t, tm) {
+    const stamp = await myStamp();
+    if (!stamp) throw fbError('auth', LOGIN_ONLINE);
+    const fresh = () => { tm.online = { key: VB.newKey(stamp), rev: (tm.online && tm.online.rev) || '', acceptedAt: (tm.online && tm.online.acceptedAt) || '' }; };
+    if (!tm.online || !tm.online.key) { fresh(); await fbCreate(tm.online.key, teamInv(t, tm), expDay(t)); return true; }
+    try {
+      await fbCreate(tm.online.key, teamInv(t, tm), expDay(t));
+      return false;
+    } catch (e) {
+      if (e.kind !== 'closed' || tm.online.key.startsWith(stamp)) throw e;
+      // Chave antiga: documento sem dono (ninguém muda os dados dele) ou de outra conta. O time ganha uma
+      // chave desta conta, e o documento antigo sem dono sai do servidor, para o link velho não receber
+      // mais fichas (o de outra conta só a dona apaga: a recusa é ignorada).
+      const old = tm.online.key;
+      fresh();
+      await fbCreate(tm.online.key, teamInv(t, tm), expDay(t));
+      fbDelete(old).catch(() => {});
+      return true;
+    }
+  }
+
+  /**
+   * Encerra o link do time. Documento desta conta: fica no servidor marcado como encerrado e sem os
+   * dados (a chave não fica livre e o técnico não envia mais). Documento antigo sem dono: é apagado.
+   */
+  async function fbEnd(tm) {
+    const key = tm.online.key;
+    const me = window.GTConta && window.GTConta.info();
+    if (!(me && tm.online.own === me.uid)) return fbDelete(key);
+    const busy = fbBusy.get(key);
+    if (busy) await busy.catch(() => {});
+    const auth = await fbAuth();
+    if (!auth) throw fbError('auth', LOGIN_ONLINE);
+    const mask = ['sub', 'rev', 'at', 'inv', 'closed'].map((f) => `&updateMask.fieldPaths=${f}`).join('');
+    const body = fbFields(null, '', '');
+    body.fields.closed = { booleanValue: true };
+    try {
+      await fbFetch(`${FB.base}/${key}?key=${FB.apiKey}&currentDocument.exists=true${mask}`, { method: 'PATCH', body: JSON.stringify(body) }, auth.tok);
+    } catch (e) {
+      if (!(e.kind === 'closed' && e.status === 404)) throw e; // 404: já não existe
+    }
+  }
+
+  /** Renova a validade dos links desta conta que estão perto de vencer (torneio em uso). */
+  async function expFlush(me) {
+    for (const t of db.tournaments.filter((x) => VB.onlineOpen(x))) {
+      for (const tm of t.teams.filter((x) => x.online && x.online.key && x.online.own === me.uid && !expFresh(x.online.exp, t))) {
+        const auth = await fbAuth();
+        if (!auth) return;
+        const exp = expDay(t);
+        try {
+          await fbFetch(`${FB.base}/${tm.online.key}?key=${FB.apiKey}&currentDocument.exists=true&updateMask.fieldPaths=exp`, { method: 'PATCH', body: JSON.stringify({ fields: { exp: fbTs(exp) } }) }, auth.tok);
+          noteOnline(tm.online.key, { exp });
+        } catch (e) { if (e.kind === 'offline') return; } // tenta de novo na próxima gravação
       }
     }
   }
@@ -333,9 +474,99 @@
       await fbFetch(`${FB.base}/${key}?key=${FB.apiKey}`, { method: 'DELETE' }, auth && auth.tok);
     } catch (e) {
       // 403: o documento tem dono (link com Pix) e só a conta dona pode encerrar.
-      if (e.kind === 'closed' && e.status === 403) throw fbError('server', 'Este link foi criado com a sua conta: entre na conta para encerrá-lo.');
+      if (e.kind === 'closed' && e.status === 403) throw fbError('server', 'Este link foi criado com uma conta do Google: entre nela para encerrá-lo.');
       if (e.kind !== 'closed') throw e;
     }
+  }
+
+  // ---------- link para a arbitragem (só leitura, no Firestore) ----------
+  // O documento arbitragem/{chave} é da conta que o criou: só ela atualiza e apaga. Ele se atualiza
+  // sozinho depois de cada gravação do torneio (save), quando o conteúdo muda.
+  const ARB_BASE = FB.base.replace(/\/fichas$/, '/arbitragem');
+  const arb = { sent: new Map(), busy: new Map(), timer: null, error: '' };
+
+  /** Grava o conteúdo atual do link (cria o documento se não existir). */
+  function arbPut(t) {
+    const key = t.arb && t.arb.key;
+    if (!key) return Promise.resolve(false);
+    const prev = arb.busy.get(key) || Promise.resolve();
+    const job = prev.catch(() => {}).then(async () => {
+      const auth = await fbAuth();
+      if (!auth || !t.arb || t.arb.key !== key || t.arb.own !== auth.uid || t.arb.closePending) return false;
+      const data = VB.encodeReferee(VB.makeReferee(t));
+      const exp = expFresh(t.arb.exp, t) ? t.arb.exp : expDay(t); // validade (renovada no máximo 1x por semana)
+      if (arb.sent.get(key) === data + '|' + exp) return true;
+      const body = { fields: { v: { integerValue: '1' }, data: fbStr(data), own: fbStr(auth.uid), upd: { integerValue: String(Date.now()) }, exp: fbTs(exp) } };
+      await fbFetch(`${ARB_BASE}/${key}?key=${FB.apiKey}`, { method: 'PATCH', body: JSON.stringify(body) }, auth.tok);
+      arb.sent.set(key, data + '|' + exp);
+      if (t.arb && t.arb.exp !== exp) {
+        db.tournaments.concat(aj && aj.tid === t.id ? [aj.draft] : []).forEach((x) => { if (x.id === t.id && x.arb && x.arb.key === key) x.arb.exp = exp; });
+        save();
+      }
+      return true;
+    });
+    arb.busy.set(key, job);
+    const done = () => { if (arb.busy.get(key) === job) arb.busy.delete(key); };
+    job.then(done, done);
+    return job;
+  }
+
+  async function arbDelete(key) {
+    const busy = arb.busy.get(key);
+    if (busy) await busy.catch(() => {});
+    const auth = await fbAuth();
+    try {
+      await fbFetch(`${ARB_BASE}/${key}?key=${FB.apiKey}`, { method: 'DELETE' }, auth && auth.tok);
+    } catch (e) {
+      if (e.kind === 'closed' && e.status === 403) throw fbError('server', 'Este link foi criado com outra conta: entre nela para encerrá-lo.');
+      if (e.kind !== 'closed') throw e;
+    }
+    arb.sent.delete(key);
+  }
+
+  /** Encerra o link da arbitragem do torneio (no servidor e no aparelho). Sem internet, lança o erro: tenta de novo na próxima gravação. */
+  async function arbEnd(t, msg) {
+    if (!t.arb) return;
+    await arbDelete(t.arb.key);
+    db.tournaments.concat(aj && aj.tid === t.id ? [aj.draft] : []).forEach((x) => { if (x.id === t.id) delete x.arb; });
+    save();
+    if (T && T.id === t.id && !aj) render();
+    refreshPanel();
+    if (msg) toast(msg);
+  }
+
+  /** Atualiza, logo depois de gravar, os links desta conta que mudaram. */
+  function arbSoon() {
+    clearTimeout(arb.timer);
+    arb.timer = setTimeout(arbFlush, 1500);
+  }
+
+  async function arbFlush() {
+    const me = window.GTConta && window.GTConta.info();
+    if (!me) return;
+    let err = '';
+    for (const t of db.tournaments.filter((x) => x.arb && x.arb.own === me.uid)) {
+      try {
+        // Torneio terminou: o link da arbitragem sai do ar sozinho.
+        if (tournamentEnded(t)) await arbEnd(t, 'Torneio encerrado: o link da arbitragem saiu do ar.');
+        // Dados dos atletas apagados quando o link era de outra conta: sai do ar agora que ela entrou.
+        else if (t.arb.closePending) await arbEnd(t, 'O link da arbitragem saiu do ar (os dados dos atletas tinham sido apagados).');
+        else await arbPut(t);
+      } catch (e) { err = e.kind === 'offline' ? 'offline' : e.message; }
+    }
+    await expFlush(me);
+    if (err === arb.error) return;
+    arb.error = err;
+    const st = $('#arbStatus');
+    if (st && T) st.innerHTML = arbStatusText(T);
+  }
+
+  function arbStatusText(t) {
+    const me = window.GTConta && window.GTConta.info();
+    if (!t.arb || !me || me.uid !== t.arb.own) return '';
+    if (arb.error === 'offline') return '⚠ Sem internet: o link atualiza quando a conexão voltar.';
+    if (arb.error) return `⚠ ${esc(arb.error)}`;
+    return 'Atualiza sozinho quando você muda os times.';
   }
 
   function fmtWhen(iso) {
@@ -400,6 +631,7 @@
       team: tm.name,
       staff: tm.staff || [],
       players: tm.players || [],
+      consentAt: tm.consent ? tm.consent.at : '',
       source,
       logo: tm.logo ? logoJpeg(tm.logo) : null,
     };
@@ -438,6 +670,9 @@
   }
 
   // ---------- rotas ----------
+  const actions = {}; // toques (data-act)
+  const changes = {}; // campos (data-change)
+
   function parseHash() {
     return location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   }
@@ -468,9 +703,21 @@
     ajustes: renderAjustes,
   };
 
+  /** Textos fixos do index.html: só aparecem nas próprias páginas, Sobre e Privacidade (links no rodapé). */
+  function showStaticPage(route) {
+    const own = route === 'sobre' || route === 'privacidade';
+    $$('.static-page').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== route));
+    document.documentElement.classList.remove('abrindo'); // ver boot.js
+    $$('.static-back').forEach((el) => el.classList.toggle('hidden', !own));
+    view.classList.toggle('hidden', own);
+    return own;
+  }
+  actions.back = () => { if (history.length > 1) history.back(); else go('#/'); };
+
   function render() {
     if (cloudReady) cloudState(cloud.state, cloud.msg);
     const p = parseHash();
+    const fixed = showStaticPage(p[0]);
     const title = $('#topTitle');
     if (p[0] === 't' && p[1]) {
       if (p[2] !== 'jogos') ui.reorder = false; // a edição da sequência termina ao sair da aba
@@ -492,7 +739,7 @@
       tabsEl.classList.remove('hidden');
       title.textContent = T.name;
       document.title = T.name + ' · G-Torneio';
-      view.innerHTML = (tab === 'ajustes' ? '' : supportNudge(T) + roadmapHtml(T)) + TAB_RENDER[tab]();
+      view.innerHTML = (tab === 'ajustes' ? '' : (privacyNudge(T) || supportNudge(T)) + roadmapHtml(T)) + TAB_RENDER[tab]();
       updateSaveBar();
       if (tab === 'times' && VB.onlineOpen(T) && Date.now() - (inbox.tid === T.id ? inbox.at : 0) > 5000) refreshInbox();
     } else if (p[0] === 'f' && p[1]) {
@@ -503,6 +750,14 @@
       title.textContent = 'Ficha de inscrição';
       document.title = 'Ficha de inscrição · G-Torneio';
       openShortLink(p[1]);
+    } else if (p[0] === 'a' && p[1]) {
+      T = null;
+      aj = null;
+      updateSaveBar();
+      tabsEl.classList.add('hidden');
+      title.textContent = 'Times e jogadores';
+      document.title = 'Times e jogadores · G-Torneio';
+      openRefereeLink(p[1]);
     } else if (p[0] && p[0].split('?')[0] === 'entrar-pc') {
       T = null;
       aj = null;
@@ -526,8 +781,8 @@
       updateSaveBar();
       tabsEl.classList.add('hidden');
       title.textContent = 'G-Torneio';
-      document.title = 'G-Torneio';
-      view.innerHTML = renderHome();
+      document.title = fixed ? `${p[0] === 'sobre' ? 'Sobre' : 'Privacidade'} · G-Torneio` : HOME_TITLE;
+      view.innerHTML = fixed ? '' : renderHome();
     }
   }
 
@@ -547,8 +802,6 @@
   });
 
   // ---------- eventos ----------
-  const actions = {};
-  const changes = {};
 
   document.addEventListener('click', (ev) => {
     const el = ev.target.closest('[data-act]');
@@ -680,10 +933,27 @@
 
   const moneyInput = (n) => (n === null || n === undefined ? '' : n.toFixed(2).replace('.', ','));
 
-  /** Times cujo link online não é desta conta: nesses o Pix não aparece. */
+  /**
+   * Times cujo link não mostra o Pix: criado sem conta, com outra conta, ou antes da 0.8 (chave sem o
+   * carimbo da conta). A ficha do técnico só mostra o Pix quando o carimbo da chave confere com o dono.
+   */
   function linksWithoutOwner(t) {
     const me = window.GTConta && window.GTConta.info();
-    return t.teams.filter((tm) => tm.online && tm.online.key && (!me || tm.online.own !== me.uid));
+    return t.teams.filter((tm) => tm.online && tm.online.key && (!me || tm.online.own !== me.uid || tm.online.key.length !== 48));
+  }
+
+  /** Times com link criado por outra conta (só ela muda o Pix desses links). */
+  function linksOfOtherAccount(t) {
+    const me = window.GTConta && window.GTConta.info();
+    return t.teams.filter((tm) => tm.online && tm.online.key && tm.online.own && (!me || tm.online.own !== me.uid));
+  }
+
+  /** O Pix pode ser mudado aqui? Só com a conta dona dos links (senão o link ficaria com o Pix antigo). */
+  function payLockReason(t) {
+    const me = window.GTConta && window.GTConta.info();
+    if (!me) return 'Você está fora da conta. Para mudar o valor ou a chave Pix, entre com a conta que criou os links.';
+    if (linksOfOtherAccount(t).length) return 'Os links deste torneio foram criados com outra conta do Google. Para mudar o valor ou a chave Pix, entre com essa conta.';
+    return '';
   }
 
   function payCardHtml() {
@@ -698,20 +968,22 @@
       <button class="btn secondary" data-act="login">Entrar com Google</button>
     </div>`;
     }
+    const lock = payLockReason(T);
+    const dis = lock ? 'disabled' : '';
     return `<div class="card">
       <h2>Inscrição paga</h2>
-      ${!me ? '<div class="notice warn small">Você saiu da conta. Os links criados com ela continuam mostrando o Pix, mas para mudar o valor ou a chave entre de novo. <button class="btn small secondary" data-act="login">Entrar com Google</button></div>' : ''}
-      <label class="check"><input type="checkbox" data-change="pay" data-key="enabled" ${p.enabled ? 'checked' : ''} ${!me && !p.enabled ? 'disabled' : ''}> <span><b>Cobrar inscrição dos times</b></span></label>
+      ${lock ? `<div class="notice warn small">🔒 ${esc(lock)} Os links continuam mostrando o Pix que já estava neles. ${!me ? '<button class="btn small secondary" data-act="login">Entrar com Google</button>' : ''}</div>` : ''}
+      <label class="check"><input type="checkbox" data-change="pay" data-key="enabled" ${p.enabled ? 'checked' : ''} ${dis}> <span><b>Cobrar inscrição dos times</b></span></label>
       ${p.enabled && !(T.online && T.online.enabled) ? '<div class="notice warn small">O Pix aparece só na <b>inscrição online</b> (link). Ative em <b>Times → Inscrição online</b>.</div>' : ''}
-      ${old.length ? `<div class="notice warn small">${plural(old.length, 'link foi criado', 'links foram criados')} antes de você entrar na conta (${esc(old.map((tm) => tm.name).join(', '))}) e não ${old.length === 1 ? 'mostra' : 'mostram'} o Pix. <button class="btn small secondary" data-act="relinkPix">Gerar links novos com Pix</button></div>` : ''}
+      ${old.length && !lock ? `<div class="notice warn small">${plural(old.length, 'link não mostra', 'links não mostram')} o Pix (${esc(old.map((tm) => tm.name).join(', '))}): ${old.length === 1 ? 'foi criado' : 'foram criados'} sem a sua conta ou numa versão anterior do app. <button class="btn small secondary" data-act="relinkPix">Gerar links novos com Pix</button></div>` : ''}
       <p class="small muted">O app não recebe pagamentos. Ele mostra o valor e a sua chave Pix na ficha do técnico; o técnico marca <b>Já paguei</b> e manda o comprovante para você (WhatsApp, por exemplo). Você confirma o pagamento de cada time no selo 💰 da lista de times. Antes do sorteio, o app avisa quem ainda está pendente.</p>
       ${p.enabled ? `
       <div class="fields-3">
-        <div class="field"><label for="a-pv">Valor por time (R$)</label><input id="a-pv" inputmode="decimal" placeholder="Ex.: 150,00" value="${moneyInput(p.amount)}" data-change="pay" data-key="amount"></div>
-        <div class="field"><label for="a-pk">Chave Pix</label><input id="a-pk" maxlength="140" placeholder="CPF, celular, e-mail ou chave aleatória" value="${esc(p.pixKey)}" data-change="pay" data-key="pixKey"></div>
-        <div class="field"><label for="a-pr">Nome de quem recebe</label><input id="a-pr" maxlength="80" value="${esc(p.receiver)}" data-change="pay" data-key="receiver"><div class="hint">Ajuda o técnico a conferir antes de pagar.</div></div>
+        <div class="field"><label for="a-pv">Valor por time (R$)</label><input id="a-pv" inputmode="decimal" placeholder="Ex.: 150,00" value="${moneyInput(p.amount)}" data-change="pay" data-key="amount" ${dis}></div>
+        <div class="field"><label for="a-pk">Chave Pix</label><input id="a-pk" maxlength="140" placeholder="CPF, celular, e-mail ou chave aleatória" value="${esc(p.pixKey)}" data-change="pay" data-key="pixKey" ${dis}></div>
+        <div class="field"><label for="a-pr">Nome de quem recebe</label><input id="a-pr" maxlength="80" value="${esc(p.receiver)}" data-change="pay" data-key="receiver" ${dis}></div>
       </div>
-      <div class="field"><label for="a-pn">Recado para o técnico (opcional)</label><input id="a-pn" maxlength="200" placeholder="Ex.: mande o comprovante para (68) 99999-9999" value="${esc(p.note)}" data-change="pay" data-key="note"></div>
+      <div class="field"><label for="a-pn">Recado para o técnico (opcional)</label><input id="a-pn" maxlength="200" placeholder="Ex.: mande o comprovante para (68) 99999-9999" value="${esc(p.note)}" data-change="pay" data-key="note" ${dis}></div>
       ${missing.length ? `<div class="notice warn small">Falta informar ${missing.join(' e ')}.</div>` : ''}` : ''}
     </div>`;
   }
@@ -721,13 +993,16 @@
     const old = linksWithoutOwner(live);
     if (!old.length) return;
     if (!confirm(`Gerar links novos para ${old.map((tm) => tm.name).join(', ')}?\n\nOs links já enviados a esses técnicos param de funcionar: envie os novos (em Times → 📝 Ficha de inscrição).`)) return;
+    const stamp = await myStamp();
+    if (!stamp) { toast(LOGIN_ONLINE); return; }
     let fails = 0;
     for (const tm of old) {
-      try { await fbDelete(tm.online.key); } catch (e) { fails++; continue; }
-      tm.online = { key: VB.newKey(), rev: tm.online.rev, acceptedAt: tm.online.acceptedAt };
+      // Link de outra conta: não dá para apagar daqui (só ela), mas o novo substitui o antigo no torneio.
+      try { await fbDelete(tm.online.key); } catch (e) { if (e.kind === 'offline') { fails++; continue; } }
+      tm.online = { key: VB.newKey(stamp), rev: tm.online.rev, acceptedAt: tm.online.acceptedAt };
       const draftTm = aj && aj.draft && aj.draft.teams.find((x) => x.id === tm.id);
       if (draftTm) draftTm.online = { ...tm.online };
-      try { await fbCreate(tm.online.key, teamInv(live, tm)); } catch (e) { fails++; }
+      try { await fbCreate(tm.online.key, teamInv(live, tm), expDay(live)); } catch (e) { fails++; }
     }
     live.updatedAt = Date.now();
     save();
@@ -736,6 +1011,8 @@
   };
 
   changes.pay = (el) => {
+    const lock = payLockReason(T);
+    if (lock) { toast(lock); render(); return; } // o campo já vem travado; isto é a segunda trava
     const p = Object.assign({}, T.payment);
     const k = el.dataset.key;
     if (k === 'enabled') p.enabled = el.checked;
@@ -748,9 +1025,19 @@
     commit();
   };
 
+  /** Máximo/mínimo de jogadores digitado: vazio ou de 1 a MAX_PLAYERS. Antes, 150 virava "sem limite" calado. */
+  function limitError(raw, what) {
+    const v = String(raw == null ? '' : raw).trim();
+    if (v === '') return '';
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 1 && n <= MAX_PLAYERS ? '' : `O ${what} de jogadores deve ser de 1 a ${MAX_PLAYERS} (ou vazio).`;
+  }
+
   /** Limites de inscrição: campo vazio = sem limite. */
   changes.limit = (el) => {
-    const r = Object.assign({}, T.roster, { [el.dataset.key]: el.value === '' ? null : el.value });
+    const bad = el.dataset.key === 'deadline' ? '' : limitError(el.value, el.dataset.key === 'maxPlayers' ? 'máximo' : 'mínimo');
+    if (bad) { toast(bad); render(); return; }
+    const r =Object.assign({}, T.roster, { [el.dataset.key]: el.value === '' ? null : el.value });
     if (el.dataset.key === 'deadline') r.deadline = el.value;
     const n = VB.normalizeLimits(r);
     if (n.maxPlayers !== null && n.minPlayers !== null && n.minPlayers > n.maxPlayers) { toast('O mínimo de jogadores ficou maior que o máximo.'); render(); return; }
@@ -852,13 +1139,24 @@
       <div class="small muted">${p.done} de ${p.total} etapas · próximo: ${STEP_NEXT[p.next.key] || p.next.label.toLowerCase()}${p.next.key === 'games' ? ` (${p.next.detail})` : ''}</div></div>`;
   }
 
+  // "Mais opções" começa aberto; depois vale a última escolha da pessoa.
+  const MORE_KEY = 'gt-mais-opcoes';
+  function moreOpen() {
+    try { return localStorage.getItem(MORE_KEY) !== '0'; } catch (e) { return true; }
+  }
+  // 'toggle' não sobe até a página: escuta na descida (capture).
+  view.addEventListener('toggle', (ev) => {
+    if (!ev.target.matches('.more-opts')) return;
+    try { localStorage.setItem(MORE_KEY, ev.target.open ? '1' : '0'); } catch (e) { /* sem armazenamento */ }
+  }, true);
+
   function renderHome() {
     const list = db.tournaments.slice().sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
     const cards = list.map((t) => {
       const [ph, cls] = phaseInfo(t);
       return `<a class="card home-card" href="#/t/${t.id}">
         <div class="row"><h3 style="margin:0;flex:1">${esc(t.name)}</h3>${t.kind === 'fichas' ? '<span class="badge">Coleta de fichas</span>' : `<span class="badge ${cls}">${ph}</span>`}</div>
-        <div class="muted small home-meta">${[t.kind === 'fichas' ? `${plural(t.teams.length, 'time', 'times')} · ${t.teams.filter((x) => x.players.length).length} com ficha` : plural(t.teams.length, 'time', 'times'), esc(t.category && t.category.label), fmtDate(t.date), esc(t.place)].filter(Boolean).join(' · ')}</div>
+        <div class="muted small home-meta">${[t.kind === 'fichas' ? `${plural(t.teams.length, 'time', 'times')} · ${t.teams.filter((x) => x.players.length).length} com ficha` : plural(t.teams.length, 'time', 'times'), VB.modalityOf(t) === 'quadra' ? '' : VB.MODALITIES[VB.modalityOf(t)].label, esc(t.category && t.category.label), fmtDate(t.date), esc(t.place)].filter(Boolean).join(' · ')}</div>
         ${homeProgress(t)}
       </a>`;
     }).join('');
@@ -874,12 +1172,13 @@
           <p>Nenhum torneio ainda.</p>
           <button class="btn accent" data-act="newChoice">Começar</button>
         </div>`}
-      <details class="more-opts">
+      <details class="more-opts" ${moreOpen() ? 'open' : ''}>
         <summary>Mais opções</summary>
         <div class="more-list">
           <a href="#/inscricao"><b>Ficha de inscrição para técnicos</b><span>Abrir uma ficha recebida ou preencher uma em branco</span></a>
           <button type="button" data-act="receiveTournament"><b>Receber torneio por código</b><span>Trazer um torneio de outro aparelho, sem internet</span></button>
           <button type="button" data-act="importBackup"><b>Importar backup</b><span>Arquivo .json salvo antes</span></button>
+          ${feedbackUrl() ? `<a href="${esc(feedbackUrl())}" target="_blank" rel="noopener"><b>Enviar sugestão ou problema</b><span>Conte o que achou, peça uma função ou avise de um erro</span></a>` : ''}
         </div>
         <button type="button" class="support-link" data-act="support">💛 Gostou do G-Torneio? Apoie com um Pix</button>
         <p class="small muted">${me ? 'Seus torneios ficam neste aparelho e na sua conta.' : 'Tudo fica salvo neste aparelho e funciona sem internet. Para usar em mais de um aparelho, entre na conta no botão 👤 do topo.'}</p>
@@ -907,11 +1206,60 @@
     return { ids: [], at: 0 };
   }
 
+  // ---------- dados dos atletas depois do torneio (LGPD) ----------
+  const tournamentEnded = (t) => {
+    const games = t.kind !== 'fichas' && VB.nextSteps(t).find((x) => x.key === 'games');
+    return !!(games && games.done);
+  };
+
+  /** Torneio encerrado: pergunta uma única vez se apaga os dados dos atletas. */
+  function privacyNudge(t) {
+    if (!t || t.privacyAsked || !VB.hasAthletes(t) || !tournamentEnded(t)) return '';
+    return `<div class="notice info privacy-nudge no-print">🔒 Torneio encerrado. Quer apagar os dados dos atletas (nomes, números, datas de nascimento e posições)? Times, placares e classificação continuam.
+      <span class="row" style="margin-top:.4rem"><button class="btn small" data-act="clearAthletes">Apagar dados dos atletas</button><button class="btn small ghost" data-act="keepAthletes">Manter</button></span></div>`;
+  }
+
+  actions.keepAthletes = () => {
+    T.privacyAsked = true;
+    commit();
+    toast('Dados mantidos. Para apagar depois: ⚙ Ajustes → Dados dos atletas.');
+  };
+
+  actions.clearAthletes = async () => {
+    const t = savedT();
+    if (!t) return;
+    const online = VB.onlineOpen(t);
+    const me = window.GTConta && window.GTConta.info();
+    // Link da arbitragem de outra conta (ou fora da conta): só ela tira do ar. Fica pendente até ela entrar.
+    const arbElse = !!t.arb && !(me && me.uid === t.arb.own);
+    if (!confirm(`Apagar os dados dos atletas de "${t.name}"?\n\nSaem nomes, números, datas de nascimento e posições de todos os jogadores. Times, comissão técnica, placares e classificação continuam.${online ? '\n\nAs inscrições online serão encerradas, e as fichas recebidas que você ainda não aceitou serão descartadas.' : ''}${arbElse ? '\n\n⚠ O link da arbitragem foi criado com outra conta do Google (ou você está fora dela) e continua mostrando os nomes até você entrar nessa conta: aí ele sai do ar sozinho.' : ''}\n\nIsso não pode ser desfeito. Os PDFs e backups (.json) que você já baixou não são apagados.`)) return;
+    const both = () => [t, aj && aj.tid === t.id && aj.draft].filter(Boolean); // o salvo e o rascunho dos ajustes
+    both().forEach(VB.clearAthletes);
+    if (arbElse) both().forEach((x) => { if (x.arb) x.arb.closePending = true; });
+    t.updatedAt = Date.now();
+    save();
+    render();
+    // O link da arbitragem sai do ar junto.
+    let arbMsg = arbElse ? ' ⚠ O link da arbitragem sai do ar quando você entrar na conta que o criou.' : '';
+    if (t.arb && !arbElse) {
+      try { await arbEnd(t); arbMsg = ' O link da arbitragem saiu do ar.'; } catch (e) { arbMsg = ' Não deu para encerrar o link da arbitragem agora: ele sai do ar quando a conexão voltar.'; }
+    }
+    if (!online) { toast('Dados dos atletas apagados.' + arbMsg); return; }
+    // O documento de cada link também guarda os jogadores: sai do servidor.
+    const res = await Promise.allSettled(t.teams.filter((tm) => tm.online && tm.online.key).map((tm) => fbDelete(tm.online.key)));
+    const bad = res.find((r) => r.status === 'rejected');
+    if (bad) { toast(`Apagados deste aparelho, mas não da inscrição online. ${bad.reason.message} Depois, em Times, toque em 📥 Fichas recebidas → Encerrar inscrições online.`); return; }
+    both().forEach((x) => { x.online.open = false; });
+    inbox.items = Object.create(null);
+    t.updatedAt = Date.now();
+    save();
+    render();
+    toast('Dados dos atletas apagados e inscrições online encerradas.' + arbMsg);
+  };
+
   /** Um aviso pequeno quando um torneio termina: uma vez por torneio, no máximo uma vez a cada 30 dias. */
   function supportNudge(t) {
-    if (!t || t.kind === 'fichas') return '';
-    const games = VB.nextSteps(t).find((x) => x.key === 'games');
-    if (!games || !games.done) return '';
+    if (!t || !tournamentEnded(t)) return '';
     const seen = supportSeen();
     if (seen.ids.includes(t.id) || Date.now() - seen.at < 30 * 86400000) return '';
     return `<div class="notice info support-nudge">🏆 Torneio encerrado! Se o G-Torneio ajudou, considere apoiar o projeto.
@@ -970,7 +1318,7 @@
     const t = VB.newTournament('');
     t.name = '';
     if (kind === 'fichas') t.kind = 'fichas';
-    t.settings.stageSets = { ko: 0, semi: 3, final: 3 }; // semifinais e final em melhor de 5
+    t.settings.stageSets = { ko: 0, semi: 2, final: 2 }; // semifinais e final em melhor de 3
     t.online = { enabled: true, open: true };
     return { step: 0, t, fmt: 'groups' };
   }
@@ -987,32 +1335,32 @@
     const setOpts = (cur, same) => `${same ? opt(0, 'Igual às chaves', cur) : ''}${opt(1, 'Set único', cur)}${opt(2, 'Melhor de 3', cur)}${opt(3, 'Melhor de 5', cur)}`;
     switch (wz.step) {
       case 0: return `
-        <div class="field"><label for="wz-name">${t.kind === 'fichas' ? 'Nome do evento' : 'Nome do torneio'}</label><input id="wz-name" required value="${esc(t.name)}" placeholder="${t.kind === 'fichas' ? 'Ex.: Jogos Escolares 2027' : 'Ex.: Copa de Verão 2027'}"></div>
+        <div class="field"><label for="wz-name">${t.kind === 'fichas' ? 'Nome do evento' : 'Nome do torneio'}</label><input id="wz-name" maxlength="120" required value="${esc(t.name)}" placeholder="${t.kind === 'fichas' ? 'Ex.: Jogos Escolares 2027' : 'Ex.: Copa de Verão 2027'}"></div>
         <div class="fields-2">
           <div class="field"><label for="wz-date">Data</label><input id="wz-date" type="date" value="${esc(t.date)}"></div>
-          <div class="field"><label for="wz-place">Local</label><input id="wz-place" value="${esc(t.place)}" placeholder="Ginásio..."></div>
+          <div class="field"><label for="wz-place">Local</label><input id="wz-place" maxlength="120" value="${esc(t.place)}" placeholder="Ginásio..."></div>
         </div>`;
       case 1: return `
+        <div class="field"><label>Modalidade</label>
+          <div class="choice">${Object.entries(VB.MODALITIES).map(([k, m]) => radio('wzm', k, m.label, m.desc, VB.modalityOf(t) === k)).join('')}</div>
+          <div class="hint">O app sugere o número de jogadores e os pontos de cada modalidade. Dá para mudar nos próximos passos.</div></div>
         <div class="field"><label for="wz-age">Idade</label>
           <select id="wz-age">
             ${opt(0, 'Adulto / livre', c.ageLimit)}
             ${[11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23].map((n) => opt(n, `Sub-${n}`, c.ageLimit)).join('')}
-          </select>
-          <div class="hint">Nas categorias de base vale o ano de nascimento (como na CBV).</div></div>
+          </select></div>
         <div class="field"><label>Naipe</label>
           <div class="choice">${Object.entries(VB.GENDERS).map(([k, l]) => radio('wzg', k, l, '', c.gender === k)).join('')}</div></div>`;
       case 2: return `
-        <p class="small muted" style="margin-top:0">Valem na ficha do técnico, na edição dos times e na importação das fichas. Deixe em branco para não limitar.</p>
         <div class="fields-3">
-          <div class="field"><label for="wz-max">Máximo de jogadores</label><input id="wz-max" type="number" min="1" max="99" inputmode="numeric" value="${r.maxPlayers ?? ''}" placeholder="Sem limite"><div class="hint">FIVB: 14</div></div>
+          <div class="field"><label for="wz-max">Máximo de jogadores</label><input id="wz-max" type="number" min="1" max="25" inputmode="numeric" value="${r.maxPlayers ?? ''}" placeholder="Sem limite"></div>
           <div class="field"><label for="wz-lib">Máximo de líberos</label>
-            <select id="wz-lib">${limitOpt('', r.maxLiberos)}Sem limite</option>${limitOpt(0, r.maxLiberos)}Nenhum</option>${limitOpt(1, r.maxLiberos)}1</option>${limitOpt(2, r.maxLiberos)}2</option></select>
-            <div class="hint">FIVB: 2</div></div>
-          <div class="field"><label for="wz-min">Mínimo de jogadores</label><input id="wz-min" type="number" min="1" max="99" inputmode="numeric" value="${r.minPlayers ?? ''}" placeholder="Sem mínimo"><div class="hint">Para entrar em quadra: 6</div></div>
+            <select id="wz-lib">${limitOpt('', r.maxLiberos)}Sem limite</option>${limitOpt(0, r.maxLiberos)}Nenhum</option>${limitOpt(1, r.maxLiberos)}1</option>${limitOpt(2, r.maxLiberos)}2</option></select></div>
+          <div class="field"><label for="wz-min">Mínimo de jogadores</label><input id="wz-min" type="number" min="1" max="25" inputmode="numeric" value="${r.minPlayers ?? ''}" placeholder="Sem mínimo"></div>
         </div>
         ${fieldsChecks(t, 'wz-f')}
-        <div class="field" style="max-width:260px"><label for="wz-dl">Prazo das inscrições (opcional)</label><input id="wz-dl" type="date" value="${esc(r.deadline)}"><div class="hint">Aparece na ficha do técnico.</div></div>
-        ${window.GTConta && window.GTConta.info() ? '' : '<p class="small muted">Para cobrar inscrição por Pix, entre na sua conta do Google (tela inicial). Só assim ninguém consegue trocar a chave mostrada aos técnicos.</p>'}
+        <div class="field" style="max-width:260px"><label for="wz-dl">Prazo das inscrições (opcional)</label><input id="wz-dl" type="date" value="${esc(r.deadline)}"></div>
+        ${window.GTConta && window.GTConta.info() ? '' : '<p class="small muted">Para cobrar inscrição por Pix, entre na sua conta do Google (tela inicial).</p>'}
         <label class="check ${window.GTConta && window.GTConta.info() ? '' : 'hidden'}"><input type="checkbox" id="wz-pay" ${t.payment.enabled ? 'checked' : ''}> <span><b>Inscrição paga</b>: o app mostra o valor e a sua chave Pix na ficha do técnico (inscrição online). <span class="muted">Ele não recebe pagamentos; você confirma cada time.</span></span></label>
         <div id="wz-paybox" class="${t.payment.enabled ? '' : 'hidden'}">
           <div class="fields-2">
@@ -1024,7 +1372,8 @@
             <div class="field"><label for="wz-pn">Recado (opcional)</label><input id="wz-pn" maxlength="200" placeholder="Ex.: comprovante para (68) 9..." value="${esc(t.payment.note)}"></div>
           </div>
         </div>
-        <label class="check"><input type="checkbox" id="wz-online" ${t.online && t.online.enabled ? 'checked' : ''}> <span><b>Inscrição online</b>: o técnico envia a ficha pelo link direto para o ${t.kind === 'fichas' ? 'evento' : 'torneio'} e você aceita. <span class="muted">Precisa de internet para enviar e receber; sem internet, continua valendo o código de resposta.</span></span></label>`;
+        ${window.GTConta && window.GTConta.info() ? '' : '<p class="small muted">Para receber as fichas online (pelo link), entre na sua conta do Google (botão 👤 no topo). Sem conta, o técnico devolve um código de resposta.</p>'}
+        <label class="check ${window.GTConta && window.GTConta.info() ? '' : 'hidden'}"><input type="checkbox" id="wz-online" ${t.online && t.online.enabled ? 'checked' : ''}> <span><b>Inscrição online</b>: o técnico envia a ficha pelo link direto para o ${t.kind === 'fichas' ? 'evento' : 'torneio'} e você aceita. <span class="muted">Precisa de internet para enviar e receber; sem internet, continua valendo o código de resposta.</span></span></label>`;
       case 3: return `
         <div class="field"><label>Tipo de disputa</label>
           <div class="choice">
@@ -1033,8 +1382,7 @@
             ${radio('wzf', 'ko', 'Mata-mata', 'Eliminatória simples desde o início.', wz.fmt === 'ko')}
           </div></div>
         <label class="check ${wz.fmt === 'rr' ? '' : 'hidden'}" id="wz-dr-l"><input type="checkbox" id="wz-dr" ${s.doubleRound ? 'checked' : ''}> Turno e returno (cada confronto acontece 2 vezes)</label>
-        <label class="check ${wz.fmt === 'rr' ? 'hidden' : ''}" id="wz-3p-l"><input type="checkbox" id="wz-3p" ${f.thirdPlace ? 'checked' : ''}> Disputa de 3º lugar</label>
-        <p class="small muted">O número de chaves e quantos times se classificam são definidos na aba <b>Chaves</b>, antes do sorteio, quando você já souber quantos times se inscreveram.</p>`;
+        <label class="check ${wz.fmt === 'rr' ? 'hidden' : ''}" id="wz-3p-l"><input type="checkbox" id="wz-3p" ${f.thirdPlace ? 'checked' : ''}> Disputa de 3º lugar</label>`;
       case 4: return `
         <div class="fields-3">
           <div class="field"><label for="wz-sets">${wz.fmt === 'ko' ? 'Partidas' : 'Partidas (chaves)'}</label><select id="wz-sets">${setOpts(s.setsToWin)}</select></div>
@@ -1061,7 +1409,8 @@
     const fmtTxt = { rr: 'Todos contra todos', groups: 'Chaves + mata-mata', ko: 'Mata-mata' }[wz.fmt];
     const rows = [
       [t.kind === 'fichas' ? 'Evento' : 'Torneio', [esc(t.name), fmtDate(t.date), esc(t.place)].filter(Boolean).join(' · '), 0],
-      ['Categoria', esc(VB.categoryText(t)) || 'Adulto / livre', 1],
+      ['Modalidade', esc(VB.MODALITIES[VB.modalityOf(t)].label), 1],
+      ['Categoria', esc(VB.categoryText(t, true)) || 'Adulto / livre', 1],
       ['Inscrições', [esc(VB.limitsText(t.roster)) || 'sem limites', t.roster.deadline ? `até ${fmtDate(t.roster.deadline)}` : '', t.online.enabled ? 'envio online pelo link' : 'por código de resposta',
         t.payment.enabled ? `inscrição de ${VB.fmtMoney(t.payment.amount)} por Pix` : ''].filter(Boolean).join(' · '), 2],
       ['Ficha pede', fieldsText(t), 2],
@@ -1099,12 +1448,18 @@
         const age = Number($('#wz-age').value);
         const g = ($('input[name=wzg]:checked') || {}).value || '';
         t.category = { label: age ? `Sub-${age}` : '', ageLimit: age, refYear: 0, gender: g };
+        // Outra modalidade: preenche os padrões dela (jogadores, líbero, o que a ficha pede e pontos).
+        const mod = ($('input[name=wzm]:checked') || {}).value || 'quadra';
+        if (mod !== VB.modalityOf(t)) VB.applyModality(t, mod);
         break;
       }
       case 2: {
         const lib = $('#wz-lib').value;
-        t.online = $('#wz-online').checked ? { enabled: true, open: true } : { enabled: false, open: false };
-        t.roster = VB.normalizeLimits({ maxPlayers: numOrNull('#wz-max'), maxLiberos: lib === '' ? null : Number(lib), minPlayers: numOrNull('#wz-min'), deadline: $('#wz-dl').value });
+        const badLimit = limitError($('#wz-max').value, 'máximo') || limitError($('#wz-min').value, 'mínimo');
+        if (badLimit) return badLimit;
+        // Inscrição online só com conta (desde a 0.8): os links ficam ligados a ela.
+        t.online = $('#wz-online').checked && window.GTConta && window.GTConta.info() ? { enabled: true, open: true } : { enabled: false, open: false };
+        t.roster = VB.normalizeLimits({ maxPlayers: numOrNull('#wz-max'), maxLiberos: lib === '' ? null : Number(lib), minPlayers: numOrNull('#wz-min'), deadline: $('#wz-dl').value, maxStaff: t.roster.maxStaff });
         t.fields = readFieldsChecks('wz-f', t.fields);
         const r = t.roster;
         if (r.maxPlayers !== null && r.minPlayers !== null && r.minPlayers > r.maxPlayers) return 'O mínimo de jogadores é maior que o máximo.';
@@ -1147,7 +1502,6 @@
     const pos = seq.indexOf(wz.step);
     openModal(`
       <h2>${wz.t.kind === 'fichas' ? 'Nova coleta de fichas' : 'Novo torneio'}</h2>
-      ${wz.t.kind === 'fichas' && wz.step === 0 ? '<p class="small muted" style="margin-top:0">Para só recolher as fichas dos times (jogos escolares, liga, amistoso), sem montar tabela de jogos. Se depois quiser, a coleta vira um torneio.</p>' : ''}
       <ol class="wz-steps" aria-label="Etapas">${seq.map((st, i) => `<li class="${i === pos ? 'on' : i < pos ? 'done' : ''}" ${i === pos ? 'aria-current="step"' : ''}><span>${i + 1}</span>${WZ_STEPS[st]}</li>`).join('')}</ol>
       <h3 class="wz-title">${WZ_STEPS[wz.step]}</h3>
       <form id="fWz" novalidate>
@@ -1320,15 +1674,15 @@
     return `
       <div class="card">
         <h2>Times <span class="badge">${T.teams.length}</span>${cat ? ` <span class="badge warn">${esc(cat)}</span>` : ''}</h2>
-        ${locked ? `<div class="notice info">O sorteio já foi feito: dá para editar nomes e jogadores, mas não incluir ou remover times. Para isso use <b>⚙ Ajustes → Desfazer sorteio</b>.</div>` : `
+        ${locked ? `<p class="small muted" style="margin:.2rem 0 0">Sorteio feito · para incluir ou remover times: <b>⚙ Ajustes → Desfazer sorteio</b></p>` : `
           <div class="field">
             <label for="newTeams">Adicionar times</label>
             <textarea id="newTeams" placeholder="Um time por linha&#10;Ex.:&#10;Águias&#10;Tubarões&#10;Leões"></textarea>
             <div class="hint">Pode colar a lista inteira de uma vez. Jogadores são opcionais (botão Editar).</div>
           </div>
           <div class="row"><button class="btn" data-act="addTeams">Adicionar</button></div>`}
+        <div class="row team-tools">${inboxBtnHtml()}${T.kind === 'fichas' ? '' : `<button class="btn small secondary" data-act="openArb">🧑‍⚖️ Arbitragem${T.arb ? ' <span class="badge ok">link ativo</span>' : ''}</button>`}</div>
       </div>
-      ${onlineCardHtml()}
       <div class="card">
         ${T.teams.length ? `<ul class="team-list">${items}</ul>` : '<div class="empty">Nenhum time cadastrado.</div>'}
       </div>
@@ -1379,11 +1733,35 @@
     toast(paid ? 'Pagamento marcado como pendente.' : 'Pagamento confirmado.');
   };
 
-  /** O técnico marcou "já paguei" na ficha. */
+  /**
+   * "Já paguei" da ficha aceita: vale o que veio por último. Desmarcou e o organizador ainda não
+   * confirmou: volta a pendente. Pagamento confirmado pelo organizador não muda.
+   */
   function markClaim(tm, reg) {
-    if (reg && reg.paid === true && !(tm.payment && tm.payment.claimedAt)) {
-      tm.payment = Object.assign({}, tm.payment, { claimedAt: new Date().toISOString() });
+    if (!reg || typeof reg.paid !== 'boolean') return; // ficha sem a pergunta do pagamento
+    const p = tm.payment || {};
+    if (reg.paid && !p.claimedAt) tm.payment = Object.assign({}, p, { claimedAt: new Date().toISOString() });
+    else if (!reg.paid && p.claimedAt && !p.confirmed) {
+      tm.payment = Object.assign({}, p);
+      delete tm.payment.claimedAt;
     }
+  }
+
+  /** Texto do pagamento na ficha recebida. */
+  function claimText(tm, reg) {
+    if (!VB.paymentOn(T)) return '';
+    const p = tm.payment || {};
+    if (reg.paid === true) return '💰 O técnico informou que <b>já pagou</b> a inscrição. Confira o comprovante antes de confirmar o pagamento (no selo do time).';
+    if (reg.paid === false && p.claimedAt && !p.confirmed) return '💰 O técnico <b>desmarcou</b> o "Já paguei" que tinha marcado antes. Ao aceitar, o pagamento volta para pendente.';
+    return '💰 O técnico <b>não marcou</b> que pagou a inscrição.';
+  }
+
+  const NO_CONSENT = 'Há atletas menores de idade, e a ficha veio sem a declaração de autorização dos pais ou responsáveis. Confirme com o técnico.';
+  const lacksConsent = (reg, players) => !VB.consentOf(reg) && VB.hasMinors(players, todayIso(), VB.minBirthYear(T));
+  /** Guarda no time a declaração que veio na ficha (e quando foi feita). */
+  function setConsent(tm, reg) {
+    const at = VB.consentOf(reg);
+    if (at) tm.consent = { at }; else delete tm.consent;
   }
 
   function limitIssues(tm) {
@@ -1392,35 +1770,58 @@
   }
 
   // ---------- inscrição online: lado do anfitrião ----------
-  const inbox = { tid: null, items: {}, at: 0, error: '', busy: false };
+  // items: por id do time; sem protótipo, para um id como "constructor" não achar nada herdado.
+  const inbox = { tid: null, items: Object.create(null), at: 0, error: '', busy: false };
 
-  function onlineCardHtml() {
+  /** Botão da tela Times que abre a janela da inscrição online. Fica amarelo quando há ficha nova. */
+  function inboxBtnHtml() {
     const o = T.online || {};
+    if (!o.enabled) return '<button class="btn small secondary" id="inboxBtn" data-act="openFichas">📶 Inscrição online</button>';
+    if (!o.open) return '<button class="btn small secondary" id="inboxBtn" data-act="openFichas">📶 Inscrição online <span class="badge">encerrada</span></button>';
+    const n = pendingOnline().length;
+    return `<button class="btn small ${n ? 'accent' : 'secondary'}" id="inboxBtn" data-act="openFichas">📥 Fichas recebidas <span class="badge">${n}</span></button>`;
+  }
+
+  /** Conteúdo da janela da inscrição online. */
+  function onlinePanelHtml() {
+    const o = T.online || {};
+    const close = '<button class="btn ghost" data-act="closeModal">Fechar</button>';
     if (!o.enabled) {
-      return `<div class="card flat">
-        <h3>📶 Inscrição online</h3>
-        <p class="small muted" style="margin-top:0">O técnico preenche pelo link e envia a ficha <b>direto para este torneio</b>; você só confere e aceita. Precisa de internet para enviar e para receber. Quem não tiver o link não consegue ver nem alterar nada.</p>
-        <button class="btn secondary" data-act="onlineEnable">Ativar inscrição online</button>
+      return `<div data-panel="fichas">
+        <h2>📶 Inscrição online</h2>
+        <p class="small muted">O técnico preenche pelo link e envia a ficha <b>direto para este torneio</b>; você só confere e aceita. Precisa de internet para enviar e para receber. Quem não tiver o link não consegue ver nem alterar nada.</p>
+        ${window.GTConta && window.GTConta.info() ? '' : '<p class="small">Para ativar, entre na sua conta do Google: os links ficam ligados a ela, e só ela muda os dados da ficha. Sem conta, continua valendo o código de resposta.</p>'}
+        <div class="modal-actions">${close}${window.GTConta && window.GTConta.info() ? '<button class="btn" data-act="onlineEnable">Ativar inscrição online</button>' : '<button class="btn" data-act="login">Entrar com Google</button>'}</div>
       </div>`;
     }
     if (!o.open) {
-      return `<div class="card flat">
-        <h3>📶 Inscrição online encerrada</h3>
-        <p class="small muted" style="margin-top:0">Os links não aceitam mais envios. Os técnicos ainda podem mandar o código de resposta.</p>
-        <div class="row"><button class="btn secondary" data-act="onlineReopen">Reabrir inscrições online</button><button class="btn ghost" data-act="onlineDisable">Desativar</button></div>
+      return `<div data-panel="fichas">
+        <h2>📶 Inscrição online encerrada</h2>
+        <p class="small muted">Os links não aceitam mais envios. Os técnicos ainda podem mandar o código de resposta.</p>
+        <div class="modal-actions"><button class="btn ghost left" data-act="onlineDisable">Desativar</button>${close}<button class="btn" data-act="onlineReopen">Reabrir inscrições online</button></div>
       </div>`;
     }
-    return `<div class="card">
-      <h3>📥 Fichas recebidas</h3>
+    return `<div data-panel="fichas">
+      <h2>📥 Fichas recebidas</h2>
       <div id="inboxBox" aria-live="polite">${inboxHtml()}</div>
-      <div class="row" style="margin-top:.6rem">
-        <button class="btn small secondary" data-act="inboxRefresh">Atualizar</button>
-        <span class="spacer"></span>
-        <button class="btn small ghost" data-act="onlineClose">Encerrar inscrições online</button>
+      <p class="small muted">Atualiza sozinho enquanto a tela Times estiver aberta e com internet. Nada entra no torneio sem o seu aceite.</p>
+      <div class="modal-actions">
+        <button class="btn ghost left" data-act="onlineClose">Encerrar inscrições online</button>
+        ${close}
+        <button class="btn secondary" data-act="inboxRefresh">Atualizar</button>
       </div>
-      <p class="small muted" style="margin-bottom:0">Atualiza sozinho enquanto esta tela estiver aberta e com internet. Nada entra no torneio sem o seu aceite.</p>
     </div>`;
   }
+
+  /** Se a janela da inscrição online ou da arbitragem estiver aberta, redesenha com os dados atuais. */
+  function refreshPanel() {
+    const p = modal.open && $('[data-panel]', modalBody);
+    if (!p || !T) return;
+    modalBody.innerHTML = p.dataset.panel === 'arb' ? arbPanelHtml() : onlinePanelHtml();
+  }
+
+  actions.openFichas = () => { openModal(onlinePanelHtml()); if (VB.onlineOpen(T)) refreshInbox(); };
+  actions.openArb = () => openModal(arbPanelHtml());
 
   function pendingOnline() {
     if (inbox.tid !== T.id) return [];
@@ -1445,18 +1846,25 @@
   }
 
   function paintInbox() {
+    if (!T || inbox.tid !== T.id) return;
     const box = $('#inboxBox');
-    if (box && T && inbox.tid === T.id) box.innerHTML = inboxHtml();
+    if (box) box.innerHTML = inboxHtml();
+    const btn = $('#inboxBtn');
+    if (btn) btn.outerHTML = inboxBtnHtml();
   }
 
-  async function refreshInbox() {
+  function refreshInbox() {
     const t = T;
-    if (!t || !VB.onlineOpen(t) || inbox.busy) return;
-    inbox.busy = true;
+    if (!t || !VB.onlineOpen(t)) return Promise.resolve();
+    // Se já está buscando (pela atualização automática), espera essa mesma busca.
+    if (!inbox.busy) inbox.busy = loadInbox(t).finally(() => { inbox.busy = null; });
+    return inbox.busy;
+  }
+
+  async function loadInbox(t) {
     const teams = t.teams.filter((tm) => tm.online && tm.online.key);
     const res = await Promise.allSettled(teams.map((tm) => fbGet(tm.online.key)));
-    inbox.busy = false;
-    if (inbox.tid !== t.id) inbox.items = {};
+    if (inbox.tid !== t.id) inbox.items = Object.create(null);
     inbox.tid = t.id;
     inbox.error = '';
     res.forEach((r, i) => {
@@ -1482,26 +1890,46 @@
     return VB.encodeInvite(inv);
   }
 
-  /** Atualiza no servidor os dados que abrem as fichas (limites, Pix...). Não cria chaves novas. */
-  function refreshOnlineInvs(t) {
+  /** Mensagem do primeiro erro de uma lista de Promise.allSettled ('' = tudo certo). */
+  function firstError(res) {
+    const bad = res.find((r) => r.status === 'rejected');
+    if (!bad) return '';
+    return bad.reason && bad.reason.kind === 'offline' ? 'Sem internet agora. Tente de novo com conexão.' : (bad.reason && bad.reason.message) || 'Erro desconhecido.';
+  }
+
+  /**
+   * Atualiza no servidor os dados que abrem as fichas (limites, Pix...). Não cria chaves novas.
+   * Se não der (sem conta, outra conta, sem internet), avisa: o link continuaria com os dados antigos.
+   */
+  async function refreshOnlineInvs(t) {
     if (!VB.onlineOpen(t)) return;
-    t.teams.filter((tm) => tm.online && tm.online.key).forEach((tm) => { fbCreate(tm.online.key, teamInv(t, tm)).catch(() => {}); });
+    const teams = t.teams.filter((tm) => tm.online && tm.online.key);
+    if (!teams.length) return;
+    const res = await Promise.allSettled(teams.map((tm) => fbCreate(tm.online.key, teamInv(t, tm), expDay(t))));
+    const err = firstError(res);
+    if (err) toast(`⚠ Os links online não foram atualizados e ainda mostram os dados antigos. ${err}`);
   }
 
-  /** Cria os documentos online dos times (os que ainda não têm). Devolve quantos falharam. */
+  /** Cria ou reabre os documentos online dos times. Devolve { err, renewed: [nomes com link novo] }. */
   async function createOnlineDocs(t) {
-    const res = await Promise.allSettled(t.teams.map((tm) => { VB.ensureTeamKey(tm); return fbCreate(tm.online.key, teamInv(t, tm)); }));
-    return res.filter((r) => r.status === 'rejected').length;
+    const renewed = [];
+    const res = await Promise.allSettled(t.teams.map(async (tm) => { if (await openTeamDoc(t, tm)) renewed.push(tm.name); }));
+    return { err: firstError(res), renewed };
   }
 
-  actions.onlineEnable = async () => {
+  const renewedMsg = (names) => (names.length ? ` ${plural(names.length, 'time ganhou', 'times ganharam')} link novo (${names.join(', ')}): envie o novo.` : '');
+
+  actions.onlineEnable = async (el) => {
+    if (!(window.GTConta && window.GTConta.info())) { toast(LOGIN_ONLINE); actions.login(el); return; }
     if (!confirm('Ativar a inscrição online?\n\nOs técnicos enviam a ficha pelo link direto para este torneio e você aceita aqui. Precisa de internet para enviar e para receber.')) return;
     const t = T;
     t.online = { enabled: true, open: true };
-    t.teams.forEach(VB.ensureTeamKey);
+    const stamp = await myStamp();
+    t.teams.forEach((tm) => VB.ensureTeamKey(tm, stamp));
     commit();
-    const fail = await createOnlineDocs(t);
-    toast(fail ? 'Inscrição online ativada, mas sem internet agora: os links passam a funcionar quando você abrir a ficha de cada time com conexão.' : 'Inscrição online ativada. Envie o link de cada time.');
+    const { err, renewed } = await createOnlineDocs(t);
+    save();
+    toast(err ? `Inscrição online ativada, mas os links ainda não funcionam: ${err} Eles passam a funcionar quando você abrir a ficha de cada time com conexão.` : 'Inscrição online ativada. Envie o link de cada time.' + renewedMsg(renewed));
     refreshInbox();
   };
 
@@ -1509,21 +1937,24 @@
     const pend = pendingOnline().length;
     if (!confirm(`Encerrar as inscrições online?\n\nOs links deixam de aceitar envios.${pend ? `\n\n⚠ ${pend} ficha(s) recebida(s) ainda não foram aceitas e serão descartadas.` : ''}`)) return;
     const t = T;
-    const res = await Promise.allSettled(t.teams.filter((tm) => tm.online && tm.online.key).map((tm) => fbDelete(tm.online.key)));
-    if (res.some((r) => r.status === 'rejected')) { toast('Sem internet: não deu para encerrar. Tente de novo com conexão.'); return; }
+    // O link fica no servidor marcado como encerrado (sem os dados), para ninguém ocupar a chave.
+    const res = await Promise.allSettled(t.teams.filter((tm) => tm.online && tm.online.key).map(fbEnd));
+    const err = firstError(res);
+    if (err) { toast(`Não deu para encerrar. ${err}`); return; }
     t.online.open = false;
-    inbox.items = {};
+    inbox.items = Object.create(null);
     commit();
     toast('Inscrições online encerradas.');
   };
 
-  actions.onlineReopen = async () => {
+  actions.onlineReopen = async (el) => {
+    if (!(window.GTConta && window.GTConta.info())) { toast(LOGIN_ONLINE); actions.login(el); return; }
     const t = T;
-    const fail = await createOnlineDocs(t);
-    if (fail) { toast('Sem internet: não deu para reabrir. Tente de novo com conexão.'); return; }
+    const { err, renewed } = await createOnlineDocs(t);
+    if (err) { save(); toast(`Não deu para reabrir. ${err}`); return; }
     t.online.open = true;
     commit();
-    toast('Inscrições online reabertas. Os links enviados voltam a funcionar.');
+    toast('Inscrições online reabertas. Os links enviados voltam a funcionar.' + renewedMsg(renewed));
     refreshInbox();
   };
 
@@ -1532,7 +1963,100 @@
     commit();
   };
 
-  actions.inboxRefresh = () => { paintInbox(); refreshInbox(); };
+  // ---------- link para a arbitragem: lado do organizador ----------
+  /** Conteúdo da janela do link para a arbitragem. */
+  function arbPanelHtml() {
+    const me = window.GTConta && window.GTConta.info();
+    const a = T.arb;
+    const head = '<h2>🧑‍⚖️ Link para a arbitragem</h2>';
+    const close = '<button class="btn ghost" data-act="closeModal">Fechar</button>';
+    if (!a && tournamentEnded(T)) {
+      return `<div data-panel="arb">${head}
+        <p class="small muted">O torneio terminou: o link da arbitragem sai do ar sozinho e não dá para criar outro.</p>
+        <div class="modal-actions">${close}</div>
+      </div>`;
+    }
+    if (!a) {
+      return `<div data-panel="arb">${head}
+        <p class="small muted">Um link só para consulta, com os times, a comissão técnica e o número e o nome dos jogadores. Não mostra data de nascimento. Atualiza sozinho quando você muda os times.</p>
+        ${me ? '' : '<p class="small muted">Para criar o link, entre na sua conta do Google.</p>'}
+        <div class="modal-actions">${close}${me ? '<button class="btn" data-act="arbCreate">Criar link</button>' : '<button class="btn" data-act="login">Entrar com Google</button>'}</div>
+      </div>`;
+    }
+    const mine = me && me.uid === a.own;
+    if (a.closePending && !mine) {
+      return `<div data-panel="arb">${head}
+        <div class="notice warn small">⚠ Os dados dos atletas foram apagados, mas este link foi criado com outra conta do Google (ou você está fora dela) e <b>continua no ar</b>, com os nomes de antes. Ele sai do ar sozinho quando você entrar com a conta que o criou.${me ? '' : ' <button class="btn small secondary" data-act="login">Entrar com Google</button>'}</div>
+        <div class="modal-actions">${close}</div>
+      </div>`;
+    }
+    return `<div data-panel="arb">${head}
+      ${mine ? '' : `<div class="notice warn small">${me ? 'Este link foi criado com outra conta. Ele continua no ar, mas não atualiza por aqui.' : 'Você saiu da conta. O link continua no ar, mas só atualiza quando você entrar de novo.'}${me ? '' : ' <button class="btn small secondary" data-act="login">Entrar com Google</button>'}</div>`}
+      <textarea readonly class="code-box" id="arbLink" style="min-height:56px">${esc(VB.refereeUrl(a.key, publicBase()))}</textarea>
+      <p class="small muted" id="arbStatus" aria-live="polite">${arbStatusText(T)}</p>
+      <div class="modal-actions">
+        <button class="btn ghost left" data-act="arbClose">Encerrar link</button>
+        ${close}
+        <button class="btn secondary" data-act="arbCopy">Copiar link</button>
+        <button class="btn" data-act="arbShare">Enviar link</button>
+      </div>
+    </div>`;
+  }
+
+  actions.arbCreate = async (el) => {
+    const me = window.GTConta && window.GTConta.info();
+    if (!me) { actions.login(el); return; }
+    const t = T;
+    if (t.arb || tournamentEnded(t)) return;
+    // A chave leva o carimbo da conta: se o link for encerrado, ninguém mais o recria.
+    t.arb = { key: VB.newKey(await myStamp()), own: me.uid };
+    commit();
+    try {
+      await arbPut(t);
+      arb.error = '';
+      toast('Link criado. Envie aos árbitros.');
+    } catch (e) {
+      arb.error = e.kind === 'offline' ? 'offline' : e.message;
+      toast(e.kind === 'offline' ? 'Sem internet agora: o link passa a funcionar quando a conexão voltar.' : e.message);
+    }
+    const st = $('#arbStatus');
+    if (st && T === t) st.innerHTML = arbStatusText(t);
+  };
+
+  const arbMsg = (t) => `Times e jogadores de ${t.name} (só para consulta):`;
+  actions.arbCopy = () => { if (T.arb) copyText(VB.refereeUrl(T.arb.key, publicBase()), 'Link copiado!'); };
+  actions.arbShare = () => { if (T.arb) shareText(`${arbMsg(T)}\n\n${VB.refereeUrl(T.arb.key, publicBase())}`, `Arbitragem · ${T.name}`); };
+
+  actions.arbClose = async () => {
+    const t = T;
+    if (!t.arb || !confirm('Encerrar o link da arbitragem?\n\nQuem tiver o link não vê mais os times e os jogadores. Se precisar, você cria outro depois.')) return;
+    try {
+      await arbDelete(t.arb.key);
+    } catch (e) {
+      toast(e.kind === 'offline' ? 'Sem internet: não deu para encerrar. Tente de novo com conexão.' : e.message);
+      return;
+    }
+    delete t.arb;
+    arb.error = '';
+    commit();
+    toast('Link da arbitragem encerrado.');
+  };
+
+  // Botão Atualizar: mostra que está buscando e só deixa buscar de novo depois de 15 s (poupa a cota gratuita).
+  const INBOX_WAIT = 15000;
+  actions.inboxRefresh = async (el) => {
+    if (el.disabled) return;
+    const label = el.innerHTML;
+    el.disabled = true;
+    el.innerHTML = '<span class="spin" aria-hidden="true"></span> Atualizando…';
+    const t0 = Date.now();
+    await refreshInbox();
+    // Fica girando pelo menos um instante, para a pessoa ver que buscou.
+    await new Promise((r) => setTimeout(r, Math.max(0, 600 - (Date.now() - t0))));
+    if (!el.isConnected) return;
+    el.innerHTML = inbox.error ? 'Tentar de novo' : '✓ Atualizado';
+    setTimeout(() => { if (el.isConnected) { el.disabled = false; el.innerHTML = inbox.error ? 'Tentar de novo' : label; } }, inbox.error ? 3000 : INBOX_WAIT);
+  };
 
   actions.inboxView = (el) => {
     const tm = T.teams.find((x) => x.id === el.dataset.id);
@@ -1554,10 +2078,13 @@
     }
     const { players, staff } = cleanRegistration(reg);
     const checks = VB.rosterCheck(T.roster, players);
-    const hard = checks.filter((x) => x.kind !== 'min').map((x) => x.msg);
+    // Confere de novo a ficha crua: um código montado à mão pode ter pulado a conferência do técnico.
+    const hard = VB.rosterProblems(reg.players, reg.staff, todayIso()).concat(checks.filter((x) => x.kind !== 'min').map((x) => x.msg));
     const soft = checks.filter((x) => x.kind === 'min').map((x) => x.msg)
       .concat(players.filter((p) => VB.playerEligibility(T, p.birthDate)).map((p) => `${p.name}: ${VB.playerEligibility(T, p.birthDate)}`));
-    if (VB.deadlinePassed(T.roster, (it.at || '').slice(0, 10))) soft.push(`Enviada depois do prazo (${fmtDate(T.roster.deadline)}).`);
+    // Hora do servidor (ut): o campo "at" é escrito pelo próprio técnico e pode ser falsificado.
+    if (VB.deadlinePassed(T.roster, localDay(it.ut || it.at))) soft.push(`Enviada depois do prazo (${fmtDate(T.roster.deadline)}).`);
+    if (lacksConsent(reg, players)) soft.push(NO_CONSENT);
     const diff = VB.rosterDiff(tm.players, players);
     const changes = tm.players.length ? [
       diff.added.length ? `<li>➕ Entram: ${esc(diff.added.join(', '))}</li>` : '',
@@ -1568,9 +2095,10 @@
       <h2>Ficha de ${esc(tm.name)}</h2>
       <p class="small muted" style="margin-top:0">${tm.online.acceptedAt ? '🔄 <b>Atualizada pelo técnico</b> · ' : ''}enviada ${esc(fmtWhen(it.at))}</p>
       ${changes ? `<h3>O que muda</h3><ul class="small diff-list">${changes}</ul>` : ''}
-      ${VB.paymentOn(T) ? `<p class="small">${reg.paid === true ? '💰 O técnico informou que <b>já pagou</b> a inscrição. Confira o comprovante antes de confirmar o pagamento (no selo do time).' : '💰 O técnico <b>não marcou</b> que pagou a inscrição.'}</p>` : ''}
+      ${VB.paymentOn(T) ? `<p class="small">${claimText(tm, reg)}</p>` : ''}
       ${hard.length ? `<div class="notice warn small">⛔ ${hard.map(esc).join('<br>')}<br>Recuse e peça a correção ao técnico, ou mude os limites em ⚙ Ajustes → Inscrições.</div>` : ''}
       ${soft.length ? `<div class="notice warn small">⚠ ${soft.map(esc).join('<br>')}</div>` : ''}
+      ${VB.consentOf(reg) ? `<p class="small">✓ O técnico declarou ter autorização dos pais ou responsáveis pelos atletas menores (${esc(fmtWhen(VB.consentOf(reg)))}).</p>` : ''}
       <h3>Comissão técnica</h3>
       <p class="small" style="margin-top:0">${staff.length ? staff.map((x) => `${esc(x.name)} <span class="muted">(${esc(x.role)})</span>`).join(' · ') : '<span class="muted">Ninguém informado.</span>'}</p>
       <h3>Jogadores <span class="badge">${players.length}</span></h3>
@@ -1590,6 +2118,7 @@
         tm.online.rev = it.rev;
         tm.online.acceptedAt = it.at || new Date().toISOString();
         markClaim(tm, reg);
+        setConsent(tm, reg);
         commit();
         fbClear(tm.online.key, it.ut); // a ficha sai do servidor
         showImportedPdf(tm);
@@ -1603,17 +2132,21 @@
   }
 
   actions.addTeams = () => {
-    const lines = $('#newTeams').value.split(/\r?\n/).map((s) => s.replace(/^\s*\d+[.)-]\s*/, '').trim()).filter(Boolean);
+    // Nome até 80 letras e no máximo 256 times: acima disso o app cortaria ao abrir de novo, sem avisar.
+    const lines = $('#newTeams').value.split(/\r?\n/).map((s) => s.replace(/^\s*\d+[.)-]\s*/, '').trim().slice(0, 80).trim()).filter(Boolean);
     let added = 0;
     const skipped = [];
+    let full = 0;
     lines.forEach((name) => {
+      if (T.teams.length >= MAX_TEAMS) { full++; return; }
       if (findTeamByName(name)) { skipped.push(name); return; }
       T.teams.push(VB.newTeam(name));
       added++;
     });
     commit();
-    toast(`${plural(added, 'time adicionado', 'times adicionados')}${skipped.length ? ` · ${skipped.length} repetido(s) ignorado(s)` : ''}.`);
+    toast(`${plural(added, 'time adicionado', 'times adicionados')}${skipped.length ? ` · ${skipped.length} repetido(s) ignorado(s)` : ''}${full ? ` · ${full} não ${full === 1 ? 'entrou' : 'entraram'} (máximo de ${MAX_TEAMS} times)` : ''}.`);
   };
+  const MAX_TEAMS = 256; // o mesmo limite do engine.js (sanitizeTournament)
 
   actions.removeTeam = (el) => {
     const tm = T.teams.find((x) => x.id === el.dataset.id);
@@ -1630,7 +2163,7 @@
     const num = p.number == null ? '' : esc(p.number);
     return `<div class="prow">
       ${f.number ? `<input name="pnum" type="number" min="0" max="99" inputmode="numeric" placeholder="Nº" aria-label="Número da camisa" value="${num}">` : `<input name="pnum" type="hidden" value="${num}">`}
-      <input name="pname" placeholder="Nome do jogador" aria-label="Nome do jogador" value="${esc(p.name || '')}">
+      <input name="pname" maxlength="80" placeholder="Nome do jogador" aria-label="Nome do jogador" value="${esc(p.name || '')}">
       ${f.birthDate ? `<input name="pbirth" type="date" aria-label="Data de nascimento" title="Data de nascimento" value="${esc(p.birthDate || '')}">` : `<input name="pbirth" type="hidden" value="${esc(p.birthDate || '')}">`}
       ${f.position ? `<select name="ppos" aria-label="Posição"><option value="">Posição</option>${VB.POSITIONS.map((x) => `<option ${p.position === x ? 'selected' : ''}>${x}</option>`).join('')}</select>` : `<input name="ppos" type="hidden" value="${esc(p.position || '')}">`}
       <button type="button" class="icon-btn" data-act="removeRow" aria-label="Remover jogador">✕</button>
@@ -1640,7 +2173,7 @@
   function staffRow(s) {
     s = s || {};
     return `<div class="srow">
-      <input name="sname" placeholder="Nome" aria-label="Nome do membro da comissão" value="${esc(s.name || '')}">
+      <input name="sname" maxlength="80" placeholder="Nome" aria-label="Nome do membro da comissão" value="${esc(s.name || '')}">
       <select name="srole" aria-label="Função">${VB.STAFF_ROLES.map((x) => `<option ${(s.role || 'Técnico') === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <button type="button" class="icon-btn" data-act="removeRow" aria-label="Remover membro">✕</button>
     </div>`;
@@ -1659,18 +2192,19 @@
     const f = VB.normalizeFields(fields);
     if (minYear) f.birthDate = true;
     const lt = limits ? VB.limitsText(limits) : '';
+    const maxStaff = limits ? VB.normalizeLimits(limits).maxStaff : null;
     const staffList = staff && staff.length ? staff : [{ role: 'Técnico' }];
     return `
       <div class="${f.staff ? '' : 'hidden'}">
         <h3>Comissão técnica</h3>
-        <div class="slist">${(f.staff ? staffList : staff || []).map(staffRow).join('')}</div>
+        <div class="slist" data-max="${maxStaff || ''}">${(f.staff ? staffList : staff || []).map(staffRow).join('')}</div>
         <button type="button" class="btn small secondary" data-act="addStaffRow" style="margin-top:.4rem">+ Membro da comissão</button>
       </div>
       <h3 style="margin-top:${f.staff ? '1.1rem' : '0'}">Jogadores</h3>
       ${minYear || lt ? `<div class="notice info small">${[minYear ? `Categoria: atletas nascidos em <b>${minYear}</b> ou depois.` : '', lt ? `Inscrição: <b>${esc(lt)}</b>.` : ''].filter(Boolean).join('<br>')}</div>` : ''}
       <div class="roster-grid" style="${rowGrid(f)}">
         <div class="prow head" aria-hidden="true">${f.number ? '<span>Nº</span>' : ''}<span>Nome</span>${f.birthDate ? '<span>Nascimento</span>' : ''}${f.position ? '<span>Posição</span>' : ''}<span></span></div>
-        <div class="plist" data-fields="${esc(JSON.stringify(f))}">${(players && players.length ? players : [{}]).map((p) => playerRow(p, f)).join('')}</div>
+        <div class="plist" data-fields="${esc(JSON.stringify(f))}" data-max="${limits && VB.normalizeLimits(limits).maxPlayers !== null ? VB.normalizeLimits(limits).maxPlayers : ''}">${(players && players.length ? players : [{}]).map((p) => playerRow(p, f)).join('')}</div>
       </div>
       <button type="button" class="btn small secondary" data-act="addPlayerRow" style="margin-top:.4rem">+ Jogador</button>`;
   }
@@ -1681,7 +2215,6 @@
     const staff = [];
     const errors = [];
     const warnings = [];
-    const nums = {};
     $$('.plist .prow', form).forEach((row) => {
       const name = $('[name=pname]', row).value.trim();
       const numRaw = $('[name=pnum]', row).value.trim();
@@ -1689,11 +2222,7 @@
       const position = $('[name=ppos]', row).value;
       if (!name && !numRaw && !birthDate) return;
       if (!name) { errors.push(`Camisa ${numRaw || '?'}: falta o nome do jogador.`); return; }
-      const number = numRaw === '' ? null : parseInt(numRaw, 10);
-      if (number != null) {
-        if (nums[number]) errors.push(`Camisa ${number} repetida (${nums[number]} e ${name}).`);
-        nums[number] = name;
-      }
+      const number = numRaw === '' ? null : Number(numRaw);
       const issue = VB.eligibilityByYear(minYear, birthDate);
       if (issue) warnings.push(`${name}: ${issue}`);
       players.push({ name, number, birthDate, position });
@@ -1702,6 +2231,8 @@
       const name = $('[name=sname]', row).value.trim();
       if (name) staff.push({ name, role: $('[name=srole]', row).value });
     });
+    // A mesma conferência que o organizador faz ao receber (camisa, datas, quantidades, nomes).
+    errors.push(...VB.rosterProblems(players, staff, todayIso()));
     players.sort((a, b) => (a.number == null ? 999 : a.number) - (b.number == null ? 999 : b.number));
     return { players, staff, errors, warnings };
   }
@@ -1710,8 +2241,14 @@
     return !warnings.length || confirm(`Atenção:\n\n${warnings.join('\n')}\n\nSalvar mesmo assim?`);
   }
 
+  // Limites da ficha (decisão do dono, 17/12/2026): ficam no engine.js, junto da conferência.
+  const MAX_PLAYERS = VB.FORM_MAX_PLAYERS;
+  const MAX_STAFF = VB.FORM_MAX_STAFF;
   actions.addPlayerRow = (el) => {
     const list = $('.plist', el.closest('form'));
+    // Não abre mais linhas que o máximo do torneio (ou o do app), contando as que já existem.
+    const max = Math.min(MAX_PLAYERS, list.dataset.max === '' || list.dataset.max == null ? MAX_PLAYERS : Number(list.dataset.max));
+    if ($$('.prow', list).length >= max) { toast(`O máximo é de ${max} ${max === 1 ? 'jogador' : 'jogadores'}.`); return; }
     let f = null;
     try { f = VB.normalizeFields(JSON.parse(list.dataset.fields || 'null')); } catch (e) { f = null; }
     list.insertAdjacentHTML('beforeend', playerRow({}, f));
@@ -1721,6 +2258,8 @@
 
   actions.addStaffRow = (el) => {
     const list = $('.slist', el.closest('form'));
+    const max = Number(list.dataset.max) || MAX_STAFF; // praia: só o técnico
+    if ($$('.srow', list).length >= max) { toast(max === 1 ? 'Neste torneio, a comissão técnica é só o técnico.' : `O máximo é de ${max} pessoas na comissão técnica.`); return; }
     list.insertAdjacentHTML('beforeend', staffRow({ role: 'Assistente técnico' }));
     $('.srow:last-child [name=sname]', list).focus();
   };
@@ -1737,7 +2276,7 @@
       <h2>Editar time</h2>
       <form id="fTeam">
         <div class="fields-2">
-          <div class="field"><label for="tm-name">Nome</label><input id="tm-name" name="tname" required value="${esc(tm.name)}"></div>
+          <div class="field"><label for="tm-name">Nome</label><input id="tm-name" name="tname" maxlength="80" required value="${esc(tm.name)}"></div>
           <div class="field ${T.kind === 'fichas' ? 'hidden' : ''}">
             <label for="tm-seed">Cabeça de chave</label>
             <select id="tm-seed" name="seed" ${locked ? 'disabled' : ''}>${seedOpts}</select>
@@ -1749,8 +2288,7 @@
             <span id="tm-logo-prev">${logoHtml(tm, 'big')}</span>
             <label class="btn small secondary">Escolher imagem<input type="file" accept="image/*" id="tm-logo-in" class="sr-only"></label>
             <button type="button" class="btn small ghost ${tm.logo ? '' : 'hidden'}" id="tm-logo-rm">Remover</button>
-          </div>
-          <div class="hint" id="tm-logo-hint">A imagem é reduzida para um escudo pequeno. Aparece nas listas, chaves, jogos, classificação, mata-mata e no PDF.</div></div>
+          </div></div>
         ${VB.paymentOn(T) ? `<label class="check"><input type="checkbox" id="tm-paid" ${VB.paymentStatus(T, tm) === 'paid' ? 'checked' : ''}> <span><b>Pagamento confirmado</b> (${esc(VB.fmtMoney(T.payment.amount)) || 'inscrição paga'})${tm.payment && tm.payment.claimedAt && VB.paymentStatus(T, tm) !== 'paid' ? ' <span class="muted">· o técnico informou que pagou</span>' : ''}</span></label>` : ''}
         ${rosterHtml(tm.staff, tm.players, VB.minBirthYear(T), T.roster, VB.fieldsOf(T))}
         <ul class="errors" id="teamErr"></ul>
@@ -1853,15 +2391,20 @@
     }
     const { players, staff } = cleanRegistration(reg);
     const over = VB.rosterCheck(T.roster, players);
-    const hard = over.filter((x) => x.kind !== 'min');
+    const hard = VB.rosterProblems(reg.players, reg.staff, todayIso()).concat(over.filter((x) => x.kind !== 'min').map((x) => x.msg));
     if (hard.length) {
-      $('#regErr').innerHTML = hard.map((x) => `<li>${esc(x.msg)}</li>`).join('') + '<li>Peça ao técnico para corrigir a ficha ou mude os limites em ⚙ Ajustes → Inscrições.</li>';
+      $('#regErr').innerHTML = hard.map((x) => `<li>${esc(x)}</li>`).join('') + '<li>Peça ao técnico para corrigir a ficha ou mude os limites em ⚙ Ajustes → Inscrições.</li>';
       return;
     }
     const soft = over.map((x) => x.msg);
     if (VB.deadlinePassed(T.roster, todayIso())) soft.push(`A ficha chegou depois do prazo (${fmtDate(T.roster.deadline)}).`);
+    if (lacksConsent(reg, players)) soft.push(NO_CONSENT);
     if (soft.length && !confirm(`Atenção:\n\n${soft.join('\n')}\n\nImportar mesmo assim?`)) return;
-    let tm = (reg.tid === T.id && T.teams.find((x) => x.id === reg.teamId)) || findTeamByName(reg.team);
+    let tm = (reg.tid === T.id && T.teams.find((x) => x.id === reg.teamId)) || (reg.team.trim() ? findTeamByName(reg.team) : null);
+    if (!tm && !reg.team.trim()) {
+      $('#regErr').innerHTML = '<li>A ficha veio sem o nome do time. Peça ao técnico para preencher e gerar o código de novo.</li>';
+      return;
+    }
     if (tm) {
       if (!confirm(`Atualizar "${tm.name}" com ${plural(players.length, 'jogador', 'jogadores')}${VB.fieldsOf(T).staff ? ` e ${plural(staff.length, 'membro', 'membros')} da comissão técnica` : ''}?`)) return;
     } else {
@@ -1875,6 +2418,7 @@
     tm.players = players;
     tm.staff = staff;
     markClaim(tm, reg);
+    setConsent(tm, reg);
     commit();
     showImportedPdf(tm);
   };
@@ -1928,16 +2472,17 @@
     return location.protocol === 'https:' && !local ? location.href : VB.PUBLIC_URL;
   }
 
-  actions.teamForm = (el) => {
+  actions.teamForm = async (el) => {
     const tm = T.teams.find((x) => x.id === el.dataset.id);
     if (!tm) return;
     const cat = VB.categoryText(T);
-    const online = VB.onlineOpen(T);
-    if (online && VB.ensureTeamKey(tm)) commit();
+    // Inscrição online sem conta (torneio de antes da 0.8, ou saiu da conta): fica o link completo.
+    const online = VB.onlineOpen(T) && !!(window.GTConta && window.GTConta.info());
+    if (online && VB.ensureTeamKey(tm, await myStamp())) commit();
     const inv = VB.makeInvite(T, tm);
     const longLink = VB.inviteUrl(inv, publicBase());
     let link = online ? VB.shortUrl(tm.online.key, publicBase()) : longLink;
-    const code = VB.encodeInvite(inv);
+    let code = VB.encodeInvite(inv);
     const shareMsg = online
       ? `Ficha de inscrição do time ${tm.name} — ${T.name}.\nAbra o link, preencha a comissão técnica e os jogadores e toque em "Enviar inscrição" (não precisa instalar nada):`
       : `Ficha de inscrição do time ${tm.name} — ${T.name}.\nAbra o link, preencha a comissão técnica e os jogadores e me envie o código de resposta que aparecer no final (não precisa instalar nada):`;
@@ -1947,6 +2492,7 @@
         ? 'No final ele toca em <b>Enviar inscrição</b> e a ficha chega em <b>📥 Fichas recebidas</b> para você aceitar.'
         : 'No final ele te devolve um código de resposta para colar em <b>Importar ficha preenchida</b>.'}</p>
       ${online ? '<p class="small" id="onlineStatus" aria-live="polite">⏳ Ativando o envio online deste time…</p>' : ''}
+      ${!online && VB.onlineOpen(T) ? '<div class="notice warn small">Você está fora da conta: este é o link comprido, sem o Pix. Para o link curto com envio online, entre na conta do Google. <button class="btn small secondary" data-act="login">Entrar com Google</button></div>' : ''}
       <textarea readonly class="code-box" id="linkOut" style="min-height:90px">${esc(link)}</textarea>
       ${online ? '<p class="small muted">Este link é a chave do time: só quem tiver o link consegue enviar a ficha. Se ele cair em mãos erradas, <a href="#" data-act="newTeamLink">gere um novo link</a> (o antigo para de funcionar).</p>' : ''}
       <div class="modal-actions">
@@ -1966,9 +2512,20 @@
       $('#linkOut').addEventListener('focus', (e) => e.target.select());
       $('#codeOut').addEventListener('focus', (e) => e.target.select());
       if (online) {
-        fbCreate(tm.online.key, teamInv(T, tm)).then(() => {
+        const t = T;
+        openTeamDoc(t, tm).then((renewed) => {
+          if (renewed) {
+            // A chave antiga não valia mais no servidor: o time ganhou um link novo.
+            save();
+            link = VB.shortUrl(tm.online.key, publicBase());
+            code = VB.encodeInvite(VB.makeInvite(t, tm)); // o código leva a chave nova
+            const out = $('#linkOut');
+            if (out) out.value = link;
+            const co = $('#codeOut');
+            if (co) co.value = code;
+          }
           const st = $('#onlineStatus');
-          if (st) st.innerHTML = '✅ Envio online ativo para este time.';
+          if (st) st.innerHTML = renewed ? '✅ Envio online ativo, com um <b>link novo</b> (o antigo não funciona mais): envie este.' : '✅ Envio online ativo para este time.';
         }).catch((e) => {
           // Sem o documento no servidor o link curto não abre: usa o link completo (funciona sem servidor).
           link = longLink;
@@ -1980,8 +2537,10 @@
         actions.newTeamLink = async () => {
           if (!confirm(`Gerar um novo link para ${tm.name}?\n\nO link antigo para de funcionar; envie o novo ao técnico.`)) return;
           const old = tm.online.key;
-          try { await fbDelete(old); } catch (e) { toast('Sem internet: não deu para desativar o link antigo. Tente de novo com conexão.'); return; }
-          tm.online = { key: VB.newKey(), rev: tm.online.rev, acceptedAt: tm.online.acceptedAt };
+          const stamp = await myStamp();
+          if (!stamp) { toast(LOGIN_ONLINE); return; }
+          try { await fbDelete(old); } catch (e) { toast(e.kind === 'offline' ? 'Sem internet: não deu para desativar o link antigo. Tente de novo com conexão.' : e.message); return; }
+          tm.online = { key: VB.newKey(stamp), rev: tm.online.rev, acceptedAt: tm.online.acceptedAt };
           commit();
           actions.teamForm(el);
           toast('Novo link gerado. O antigo não funciona mais.');
@@ -2057,10 +2616,12 @@
           ${pv.warn ? `<div class="notice">${esc(pv.warn)}</div>` : ''}
           <p class="small muted">Os classificados por chave e a repescagem ainda podem ser ajustados depois, na aba Classificação, antes de gerar o mata-mata. Times marcados como cabeça de chave são separados no sorteio.</p>
           <button class="btn accent block" data-act="draw" ${n < 2 ? 'disabled' : ''}>🎲 Sortear ${f.numGroups > 1 ? 'chaves' : 'tabela'}</button>
+          ${n >= 2 && f.numGroups > 1 ? '<button class="btn secondary block" style="margin-top:.5rem" data-act="manualKeys">✋ Montar as chaves eu mesmo</button>' : ''}
           ${n < 2 ? '<p class="small muted">Cadastre pelo menos 2 times.</p>' : ''}
         </div>`;
     }
     const locked = VB.hasResults(T.matches.filter((m) => m.stage === 'group'));
+    const editing = !locked && keysEditing();
     const G = T.groups.length;
     const cards = T.groups.map((g, gi) => `
       <div class="card group-card">
@@ -2068,21 +2629,75 @@
         <ul class="team-list">${g.teamIds.map((id, pos) => {
           const tm = T.teams.find((x) => x.id === id);
           const delay = ui.justDrawn ? `style="animation-delay:${(pos * G + gi) * 0.18}s"` : '';
-          const move = locked || G < 2 ? '' : `<select class="no-print" style="width:auto;min-height:32px;padding:.2rem" aria-label="Mover ${esc(tm.name)}" data-change="moveTeam" data-id="${id}">
+          const move = !editing || G < 2 ? '' : `<select class="no-print" style="width:auto;min-height:32px;padding:.2rem" aria-label="Mover ${esc(tm.name)}" data-change="moveTeam" data-id="${id}">
               ${T.groups.map((x, i) => `<option value="${i}" ${i === gi ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
           return `<li ${delay}><span class="team-name">${tn(tm.id)}</span>${tm.seed ? `<span class="badge seed">CC ${tm.seed}</span>` : ''}${move}</li>`;
         }).join('')}</ul>
       </div>`).join('');
     return `
       <div class="row no-print" style="margin-bottom:1rem">
-        <h2 style="margin:0">${G > 1 ? 'Chaves sorteadas' : 'Tabela'}</h2><span class="spacer"></span>
-        ${locked ? '' : '<button class="btn secondary" data-act="draw">🎲 Sortear novamente</button>'}
-        <button class="btn ghost" data-act="print">Imprimir</button>
-        <a class="btn" href="#/t/${T.id}/jogos">Ver jogos →</a>
+        <h2 style="margin:0">${G > 1 ? 'Chaves' : 'Tabela'}</h2><span class="spacer"></span>
+        ${keysButtons(locked, editing)}
+        ${editing ? '' : `<button class="btn ghost" data-act="print">Imprimir</button>
+        <a class="btn" href="#/t/${T.id}/jogos">Ver jogos →</a>`}
       </div>
-      ${locked ? '' : '<p class="small muted no-print">Antes do primeiro resultado ainda dá para refazer o sorteio ou mover um time de chave (os jogos são refeitos automaticamente).</p>'}
+      ${keysNotice(locked, editing, G > 1 ? 'Mova os times entre as chaves ou sorteie de novo. Os jogos são refeitos a cada mudança.' : 'Dá para sortear a tabela de novo.')}
       <div class="grid">${cards}</div>`;
   }
+
+  // ---------- chaves bloqueadas depois do sorteio ----------
+  // Depois do sorteio as chaves ficam bloqueadas. Para mudar: Editar chaves (com confirmação) → Salvar ou Cancelar.
+  const keysEditing = () => !!(ui.keysEdit && ui.keysEdit.tid === T.id);
+  const keysSnap = (t) => JSON.stringify({ phase: t.phase, groups: t.groups, matches: t.matches, bracket: t.bracket, manualOrder: t.settings.manualOrder });
+
+  function keysButtons(locked, editing) {
+    if (locked) return '';
+    if (!editing) return '<button class="btn secondary" data-act="keysEdit">✏️ Editar chaves</button>';
+    return `<button class="btn secondary" data-act="draw">🎲 Sortear novamente</button>
+      <button class="btn ghost" data-act="keysCancel">Cancelar</button>
+      <button class="btn" data-act="keysSave">✓ Salvar chaves</button>`;
+  }
+
+  function keysNotice(locked, editing, how) {
+    if (locked) return '<p class="small muted no-print">Já há resultados lançados: as chaves não mudam mais.</p>';
+    if (editing) return `<div class="notice warn no-print">✏️ <b>Editando as chaves.</b> ${how} No fim, toque em <b>Salvar chaves</b>; para voltar como estava, <b>Cancelar</b>.</div>`;
+    return '<p class="small muted no-print">🔒 Chaves salvas e bloqueadas. Para mudar antes do primeiro resultado, toque em <b>Editar chaves</b>.</p>';
+  }
+
+  actions.keysEdit = () => {
+    if (!confirm('Editar as chaves?\n\nVocê poderá mover times entre as chaves ou sortear de novo, e os jogos serão refeitos. No fim, toque em Salvar chaves.')) return;
+    ui.keysEdit = { tid: T.id, snap: keysSnap(T) };
+    render();
+  };
+
+  actions.keysSave = () => {
+    if (!confirm('Salvar as chaves assim?\n\nDepois de salvar, a edição fica bloqueada até você tocar em Editar chaves de novo.')) return;
+    ui.keysEdit = null;
+    commit();
+    toast('Chaves salvas.');
+  };
+
+  actions.keysCancel = () => {
+    const k = ui.keysEdit;
+    if (!k) return;
+    const changed = keysSnap(T) !== k.snap;
+    if (changed && !confirm('Descartar as mudanças nas chaves?\n\nAs chaves voltam a ficar como estavam antes de você tocar em Editar.')) return;
+    if (changed) {
+      const s = JSON.parse(k.snap);
+      T.phase = s.phase; T.groups = s.groups; T.matches = s.matches; T.bracket = s.bracket; T.settings.manualOrder = s.manualOrder;
+    }
+    ui.keysEdit = null;
+    commit();
+    if (changed) toast('Mudanças descartadas.');
+  };
+
+  actions.manualKeys = () => {
+    const snap = keysSnap(T);
+    VB.startGroups(T, null, true);
+    ui.keysEdit = { tid: T.id, snap };
+    commit();
+    toast('Os times foram colocados nas chaves na ordem da lista. Mova cada um para a chave certa e salve.');
+  };
 
   function renderKoDraw() {
     const n = T.teams.length;
@@ -2100,13 +2715,15 @@
         </div>`;
     }
     const locked = VB.hasResults(T.matches);
+    const editing = !locked && keysEditing();
     const first = T.bracket.rounds[0].map((id) => T.matches.find((m) => m.id === id));
     return `
       <div class="row" style="margin-bottom:1rem">
         <h2 style="margin:0">Confrontos sorteados</h2><span class="spacer"></span>
-        ${locked ? '' : '<button class="btn secondary" data-act="draw">🎲 Sortear novamente</button>'}
-        <a class="btn" href="#/t/${T.id}/matamata">Ver chaveamento →</a>
+        ${keysButtons(locked, editing)}
+        ${editing ? '' : `<a class="btn" href="#/t/${T.id}/matamata">Ver chaveamento →</a>`}
       </div>
+      ${keysNotice(locked, editing, 'Dá para sortear os confrontos de novo.')}
       <div class="card"><ul class="team-list">${first.map((m, i) => `<li ${ui.justDrawn ? `style="animation:pop .35s ease both;animation-delay:${i * 0.25}s"` : ''}>
         <span class="team-name">${m.a ? tn(m.a) : '<i class="muted">folga</i>'}</span><b class="muted">x</b>
         <span class="team-name" style="text-align:right">${m.b ? tn(m.b, true) : '<i class="muted">folga</i>'}</span></li>`).join('')}</ul></div>`;
@@ -2115,7 +2732,9 @@
   actions.draw = () => {
     const unpaid = T.phase === 'setup' ? VB.unpaidTeams(T) : [];
     if (unpaid.length && !confirm(`${plural(unpaid.length, 'time está', 'times estão')} sem pagamento confirmado:\n\n${unpaid.map((x) => '• ' + x.name).join('\n')}\n\nSortear mesmo assim?`)) return;
+    if (T.phase !== 'setup' && !keysEditing()) return; // depois do sorteio, só com Editar chaves
     if (T.phase !== 'setup' && !confirm('Refazer o sorteio? Os confrontos atuais serão descartados.')) return;
+    if (T.phase === 'setup') ui.keysEdit = null; // primeiro sorteio: as chaves já nascem bloqueadas
     if (T.format.type === 'knockout') VB.startKnockoutOnly(T);
     else VB.startGroups(T);
     ui.justDrawn = true;
@@ -2125,6 +2744,7 @@
   };
 
   changes.moveTeam = (el) => {
+    if (!keysEditing()) return;
     VB.moveTeam(T, el.dataset.id, Number(el.value));
     commit();
     toast('Time movido e jogos refeitos.');
@@ -2299,7 +2919,7 @@
             <option value="">Não</option>
             <option value="a" ${m.wo === 'a' ? 'selected' : ''}>${A} não compareceu</option>
             <option value="b" ${m.wo === 'b' ? 'selected' : ''}>${B} não compareceu</option></select></div>
-          <div class="field"><label for="sc-court">Quadra</label><input id="sc-court" value="${esc(m.court)}"></div>
+          <div class="field"><label for="sc-court">Quadra</label><input id="sc-court" maxlength="40" value="${esc(m.court)}"></div>
           <div class="field"><label for="sc-time">Horário</label><input id="sc-time" type="time" value="${esc(m.time)}"></div>
         </div>
       </details>
@@ -2569,38 +3189,37 @@
     return `
       <div class="card">
         <h2>${T.kind === 'fichas' ? 'Dados do evento' : 'Dados do torneio'}</h2>
-        <div class="field"><label for="a-name">Nome</label><input id="a-name" value="${esc(T.name)}" data-change="set" data-key="name"></div>
+        <div class="field"><label for="a-name">Nome</label><input id="a-name" maxlength="120" value="${esc(T.name)}" data-change="set" data-key="name"></div>
         <div class="fields-2">
           <div class="field"><label for="a-date">Data</label><input id="a-date" type="date" value="${esc(T.date)}" data-change="set" data-key="date"></div>
-          <div class="field"><label for="a-place">Local</label><input id="a-place" value="${esc(T.place)}" data-change="set" data-key="place"></div>
+          <div class="field"><label for="a-place">Local</label><input id="a-place" maxlength="120" value="${esc(T.place)}" data-change="set" data-key="place"></div>
         </div>
       </div>
       <div class="card">
         <h2>Categoria</h2>
+        <div class="field" style="max-width:260px"><label for="a-mod">Modalidade</label>
+          <select id="a-mod" data-change="set" data-key="modality">${Object.entries(VB.MODALITIES).map(([k, m]) => opt(k, esc(m.label), VB.modalityOf(T))).join('')}</select>
+          <div class="hint">Muda só o nome que aparece na ficha e nos PDFs. Os limites de jogadores e os pontos continuam como estão aqui embaixo.</div></div>
         <div class="fields-3">
-          <div class="field"><label for="a-cl">Nome da categoria</label><input id="a-cl" value="${esc(c.label)}" placeholder="Ex.: Sub-17 Feminino" data-change="set" data-obj="category" data-key="label"></div>
+          <div class="field"><label for="a-cl">Nome da categoria</label><input id="a-cl" maxlength="60" value="${esc(c.label)}" placeholder="Ex.: Sub-17 Feminino" data-change="set" data-obj="category" data-key="label"></div>
           <div class="field"><label for="a-ca">Idade limite (sub-)</label><input id="a-ca" type="number" min="0" max="99" value="${c.ageLimit || 0}" data-change="set" data-obj="category" data-key="ageLimit" data-num>
             <div class="hint">0 = sem limite (adulto/livre)</div></div>
-          <div class="field"><label for="a-cy">Ano de referência</label><input id="a-cy" type="number" min="0" value="${c.refYear || ''}" placeholder="${VB.categoryRefYear(T)}" data-change="set" data-obj="category" data-key="refYear" data-num>
-            <div class="hint">Vazio = ano da data do torneio</div></div>
+          <div class="field"><label for="a-cy">Ano de referência</label><input id="a-cy" type="number" min="0" value="${c.refYear || ''}" placeholder="${VB.categoryRefYear(T)}" data-change="set" data-obj="category" data-key="refYear" data-num></div>
         </div>
         <div class="field" style="max-width:260px"><label for="a-cg">Naipe</label>
           <select id="a-cg" data-change="set" data-obj="category" data-key="gender">${Object.entries(VB.GENDERS).map(([k, l]) => opt(k, l, c.gender)).join('')}</select></div>
-        ${minY ? `<div class="notice info">Podem jogar atletas <b>nascidos em ${minY} ou depois</b> (regra por ano de nascimento, como nas categorias de base da CBV). Jogadores fora da faixa ou sem data de nascimento aparecem com aviso em Times.</div>` : ''}
+        ${minY ? `<div class="notice info">Podem jogar atletas <b>nascidos em ${minY} ou depois</b> (regra por ano de nascimento, como nas categorias de base da CBV).</div>` : ''}
       </div>
       <div class="card">
         <h2>Inscrições</h2>
-        <p class="small muted" style="margin-top:0">Limites por time. Valem na ficha do técnico (link ou código), na edição dos times e na importação das fichas. Em branco = sem limite.</p>
         <div class="fields-3">
-          <div class="field"><label for="a-rmax">Máximo de jogadores</label><input id="a-rmax" type="number" min="1" max="99" inputmode="numeric" value="${T.roster.maxPlayers ?? ''}" placeholder="Sem limite" data-change="limit" data-key="maxPlayers"><div class="hint">FIVB: 14</div></div>
+          <div class="field"><label for="a-rmax">Máximo de jogadores</label><input id="a-rmax" type="number" min="1" max="25" inputmode="numeric" value="${T.roster.maxPlayers ?? ''}" placeholder="Sem limite" data-change="limit" data-key="maxPlayers"></div>
           <div class="field"><label for="a-rlib">Máximo de líberos</label>
-            <select id="a-rlib" data-change="limit" data-key="maxLiberos">${limitOpt('', T.roster.maxLiberos)}Sem limite</option>${limitOpt(0, T.roster.maxLiberos)}Nenhum</option>${limitOpt(1, T.roster.maxLiberos)}1</option>${limitOpt(2, T.roster.maxLiberos)}2</option></select>
-            <div class="hint">FIVB: 2</div></div>
-          <div class="field"><label for="a-rmin">Mínimo de jogadores</label><input id="a-rmin" type="number" min="1" max="99" inputmode="numeric" value="${T.roster.minPlayers ?? ''}" placeholder="Sem mínimo" data-change="limit" data-key="minPlayers"><div class="hint">Para entrar em quadra: 6</div></div>
+            <select id="a-rlib" data-change="limit" data-key="maxLiberos">${limitOpt('', T.roster.maxLiberos)}Sem limite</option>${limitOpt(0, T.roster.maxLiberos)}Nenhum</option>${limitOpt(1, T.roster.maxLiberos)}1</option>${limitOpt(2, T.roster.maxLiberos)}2</option></select></div>
+          <div class="field"><label for="a-rmin">Mínimo de jogadores</label><input id="a-rmin" type="number" min="1" max="25" inputmode="numeric" value="${T.roster.minPlayers ?? ''}" placeholder="Sem mínimo" data-change="limit" data-key="minPlayers"></div>
         </div>
-        <div class="field" style="max-width:260px"><label for="a-rdl">Prazo das inscrições</label><input id="a-rdl" type="date" value="${esc(T.roster.deadline)}" data-change="limit" data-key="deadline"><div class="hint">Opcional. Aparece na ficha do técnico.</div></div>
+        <div class="field" style="max-width:260px"><label for="a-rdl">Prazo das inscrições</label><input id="a-rdl" type="date" value="${esc(T.roster.deadline)}" data-change="limit" data-key="deadline"></div>
         ${fieldsChecks(T, 'a-f', 'data-change="field"')}
-        <p class="hint" style="margin-top:-.4rem">Vale para as fichas enviadas daqui em diante. O que já foi preenchido continua guardado.</p>
         ${rosterAlerts(T)}
       </div>
       ${payCardHtml()}
@@ -2617,7 +3236,6 @@ ${T.kind === 'fichas' ? '' : `
         </div>
         ${hasKo ? `
         <h3 style="margin-top:.5rem">Sets no mata-mata</h3>
-        <p class="small muted" style="margin-top:0">Ex.: torneio em melhor de 3 e semifinais/final em melhor de 5.</p>
         <div class="fields-3">
           ${ko ? '' : stageSel('ko', 'Mata-mata (fases iniciais)', ['ko', 'semi', 'final'])}
           ${stageSel('semi', 'Semifinais', ['semi', 'final'])}
@@ -2655,6 +3273,11 @@ ${T.kind === 'fichas' ? '' : `
         <label class="check"><input type="checkbox" ${f.thirdPlace ? 'checked' : ''} data-change="set" data-obj="format" data-key="thirdPlace" ${T.bracket ? 'disabled' : ''}> Disputa de 3º lugar no mata-mata</label>
       </div>
       `}
+      ${VB.hasAthletes(T) ? `<div class="card">
+        <h2>Dados dos atletas</h2>
+        <p class="small muted">Quando não precisar mais deles, apague nomes, números, datas de nascimento e posições dos jogadores. Times, placares e classificação continuam. <a href="#/privacidade">Privacidade</a></p>
+        <button class="btn ghost" data-act="clearAthletes">Apagar dados dos atletas</button>
+      </div>` : ''}
       <div class="card">
         <h2>Passar para outro aparelho e backup</h2>
         <p class="small muted">Os dados ficam só neste aparelho. Para continuar o torneio no celular ou no computador, envie por código (sem internet: WhatsApp, SMS, e-mail, Bluetooth...). O aparelho que receber fica com a versão mais recente: combine quem lança os resultados.</p>
@@ -2700,6 +3323,7 @@ ${T.kind === 'fichas' ? '' : `
     const what = T.kind === 'fichas' ? 'Coleta excluída.' : 'Torneio excluído.';
     // Apaga também as fichas online (sem internet, ficam lá; sem o link ninguém as acha).
     T.teams.forEach((tm) => { if (tm.online && tm.online.key) fbDelete(tm.online.key).catch(() => {}); });
+    if (T.arb) arbDelete(T.arb.key).catch(() => {}); // o link da arbitragem também sai
     // Na conta também (sem internet, a próxima conferência apaga).
     const gone = T.id;
     if (C && C.info() && C.base()[gone] !== undefined) C.del(gone).then(() => C.setBase(gone, null)).catch(() => {});
@@ -2721,11 +3345,25 @@ ${T.kind === 'fichas' ? '' : `
     try { return JSON.parse(localStorage.getItem(draftKey())) || null; } catch (e) { return null; }
   }
 
+  // Ficha em branco: o técnico escolhe a modalidade, que define o que a ficha pede e os limites
+  // (a ficha que vem da organização já traz isso do torneio).
+  let blankMod = null;
+  /** Limites e campos da ficha em branco fora da quadra. Quadra, ou ficha da organização: null. */
+  function blankSpec() {
+    if (invite || !blankMod || blankMod === 'quadra') return null;
+    const m = VB.MODALITIES[blankMod];
+    return { lim: VB.normalizeLimits(m.roster), f: VB.normalizeFields(m.fields), label: m.label, rows: m.roster.maxPlayers };
+  }
+  const BLANK_MOD_DESC = { quadra: '6 em quadra, com líbero', quarteto: '4 em quadra, até 6 na ficha', praia: 'Dupla e o técnico' };
+
   function renderRegistration(code, key, owned) {
     invite = null;
     if (code) {
       try {
         invite = VB.decodeInvite(code);
+        // O código colado (ou o link comprido) pode trazer o endereço de envio: antes de enviar, o app
+        // confere no servidor se esse endereço é mesmo do organizador deste torneio (ver sendOnline).
+        invite.fromCode = !key;
         if (key) invite.k = key;
         // O Pix só aparece quando vem do documento online com dono: só a conta do organizador
         // consegue mudar esses dados. Em código colado ou link sem dono, não aparece.
@@ -2735,7 +3373,9 @@ ${T.kind === 'fichas' ? '' : `
       }
     }
     const d = loadDraft() || (invite ? { team: invite.team, staff: invite.staff, players: invite.players } : {});
-    const players = d.players && d.players.length ? d.players : [{}, {}, {}, {}, {}, {}];
+    blankMod = invite ? null : (VB.MODALITIES[d.mod] ? d.mod : 'quadra');
+    const bs = blankSpec();
+    const players = d.players && d.players.length ? d.players : Array.from({ length: bs ? bs.rows : 6 }, () => ({}));
     const team = invite ? invite.team : (d.team || '');
     const pasteCard = invite ? '' : `
       <div class="card">
@@ -2752,14 +3392,20 @@ ${T.kind === 'fichas' ? '' : `
         <h2>${invite ? `Ficha de inscrição · ${esc(invite.team)}` : 'Ficha em branco'}</h2>
         ${invite ? `<p style="margin:.2rem 0"><b>${invite.ev ? 'Evento' : 'Torneio'}:</b> ${esc(invite.tname)}${invite.cat ? ` · <span class="badge warn">${esc(invite.cat)}</span>` : ''}</p>` : ''}
         ${invite && invite.lim && invite.lim.deadline ? `<div class="notice ${VB.deadlinePassed(invite.lim, todayIso()) ? 'warn' : 'info'} small">${VB.deadlinePassed(invite.lim, todayIso()) ? '⚠ O prazo das inscrições terminou em' : 'Inscrições até'} <b>${fmtDate(invite.lim.deadline)}</b>.</div>` : ''}
-        ${invite && invite.k ? `<p class="muted small">Preencha ${invite.f && !invite.f.staff ? 'os jogadores' : 'a comissão técnica e os jogadores'} e toque em <b>Enviar inscrição</b>: a ficha vai direto para a organização, que confere e confirma. <b>Para enviar é preciso internet</b>; o rascunho fica salvo neste aparelho enquanto você preenche.</p>`
+        ${invite && invite.k ? `<p class="muted small">Preencha ${invite.f && !invite.f.staff ? 'os jogadores' : 'a comissão técnica e os jogadores'} e toque em <b>Enviar inscrição</b>: a ficha vai direto para a organização, que confere e confirma. <b>Para enviar é preciso internet</b>; o rascunho fica salvo neste aparelho enquanto você preenche.</p>
+          <p class="small">🔒 A ficha vai direto para quem criou este link. Confira se ele veio da organização do torneio (e não de um repasse de outra pessoa).</p>`
         : `<p class="muted small">Preencha ${invite && invite.f && !invite.f.staff ? 'os jogadores' : 'a comissão técnica e os jogadores'}. No final, toque em <b>Gerar código de resposta</b> e envie o código para a organização${invite && invite.ev ? '' : ' do torneio'}. Funciona sem internet e o rascunho fica salvo neste aparelho.</p>`}
         ${invite && invite.pay ? payBoxHtml(invite.pay) : ''}
         <form id="fReg">
-          <div class="field"><label for="r-team">Nome do time</label><input id="r-team" required value="${esc(team)}" ${invite ? 'readonly' : ''}></div>
-          ${rosterHtml(d.staff || (d.coach ? [{ name: d.coach, role: 'Técnico' }] : []), players, invite ? invite.minYear : null, invite && invite.lim, invite && invite.f)}
+          ${invite ? '' : `<div class="field"><label>Modalidade</label>
+            <div class="choice">${Object.entries(VB.MODALITIES).map(([k, m]) => radio('rmod', k, m.label, BLANK_MOD_DESC[k], blankMod === k)).join('')}</div>
+            <div class="hint">Escolha a do torneio: a ficha muda o que pede.</div></div>`}
+          <div class="field"><label for="r-team">Nome do time</label><input id="r-team" maxlength="80" required value="${esc(team)}" ${invite ? 'readonly' : ''}></div>
+          ${rosterHtml(d.staff || (d.coach ? [{ name: d.coach, role: 'Técnico' }] : []), players, invite ? invite.minYear : null, invite ? invite.lim : bs && bs.lim, invite ? invite.f : bs && bs.f)}
           ${invite && invite.pay ? `<label class="check"><input type="checkbox" id="r-paid" ${d.paid ? 'checked' : ''}> <span><b>Já paguei a inscrição</b> <span class="muted">(mande o comprovante para a organização)</span></span></label>` : ''}
+          <div class="notice info hidden" id="r-minors" style="margin:1rem 0 0"><label class="check" style="margin:0"><input type="checkbox" id="r-consent"> <span>Declaro que tenho autorização dos pais ou responsáveis para enviar os dados dos atletas menores de idade.</span></label></div>
           <ul class="errors" id="rErr"></ul>
+          <p class="small muted" style="margin:.8rem 0 0">Os dados da ficha vão só para a organização. <a href="#/privacidade">Como o G-Torneio trata os dados</a></p>
           <div class="row" style="margin-top:1rem">
             ${invite && invite.k ? '<button class="btn accent" id="regSendBtn">📤 Enviar inscrição</button><button type="button" class="btn ghost small" data-act="regCodeOnly">Sem internet? Gerar código</button>'
               : '<button class="btn accent">Gerar código de resposta</button>'}
@@ -2817,6 +3463,86 @@ ${T.kind === 'fichas' ? '' : `
     }
   };
 
+  // ---------- link para a arbitragem: quem abre (só leitura) ----------
+  let refView = null; // o que a tela da arbitragem está mostrando: { o, ut } (para o PDF)
+
+  function renderReferee(o, ut, offline) {
+    const meta = [fmtDate(o.date), o.place, o.cat].filter(Boolean).map(esc).join(' · ');
+    // Cada time num cartão fechado; um toque abre os jogadores.
+    const teams = o.teams.map((tm) => `
+      <details class="card ref-team">
+        <summary><span class="ref-name">${esc(tm.name)}</span><span class="badge">${plural(tm.players.length, 'jogador', 'jogadores')}</span></summary>
+        ${tm.staff.length ? `<p class="small">${tm.staff.map((s) => `${esc(s.role)}: <b>${esc(s.name)}</b>`).join(' · ')}</p>` : ''}
+        ${tm.players.length ? `<table class="ref-table">
+          <thead><tr><th scope="col">Nº</th><th scope="col">Nome</th></tr></thead>
+          <tbody>${tm.players.map((p) => `<tr><td>${p.number === null ? '–' : p.number}</td><td>${esc(p.name)}</td></tr>`).join('')}</tbody>
+        </table>` : '<p class="small muted">Sem jogadores cadastrados.</p>'}
+      </details>`).join('');
+    return `
+      <div class="card">
+        <h2 style="margin-top:0">${esc(o.name)}</h2>
+        ${meta ? `<p class="small muted">${meta}</p>` : ''}
+        <p class="small muted">Só para consulta. Quem atualiza é a organização${ut ? ` · atualizado em ${esc(fmtWhen(ut))}` : ''}.</p>
+        ${offline ? '<div class="notice warn small">Sem internet: esta é a última versão aberta neste aparelho.</div>' : ''}
+        <div class="row no-print">
+          <button class="btn small" data-act="refPdf">📄 Baixar PDF com todos os times</button>
+          ${o.teams.length ? '<button class="btn small ghost" data-act="refToggle">Abrir todos</button>' : ''}
+        </div>
+      </div>
+      ${teams || '<div class="card empty">Nenhum time cadastrado ainda.</div>'}`;
+  }
+
+  actions.refToggle = (el) => {
+    const all = $$('details.ref-team');
+    const open = !all.every((d) => d.open);
+    all.forEach((d) => { d.open = open; });
+    el.textContent = open ? 'Fechar todos' : 'Abrir todos';
+  };
+
+  actions.refPdf = () => {
+    if (!refView) return;
+    const { o, ut } = refView;
+    const bytes = VBPDF.refereePdf({ tournament: o.name, date: o.date, place: o.place, category: o.cat, teams: o.teams, updatedAt: ut, generatedAt: Date.now() });
+    downloadFile(new File([bytes], `times-e-jogadores-${slug(o.name)}.pdf`, { type: 'application/pdf' }));
+  };
+
+  /** Busca o link no servidor. Guarda uma cópia para abrir sem internet; apaga a cópia se o link foi encerrado. */
+  async function openRefereeLink(key) {
+    const cacheKey = 'gt-arb:' + key;
+    const here = () => location.hash === '#/a/' + key;
+    const show = (data, ut, offline) => {
+      if (!here()) return;
+      let o;
+      try { o = VB.decodeReferee(data); } catch (e) { refView = null; view.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+      // Ao atualizar, os cartões que a pessoa abriu continuam abertos.
+      const opened = new Set($$('details.ref-team[open] .ref-name').map((x) => x.textContent));
+      refView = { o, ut };
+      view.innerHTML = renderReferee(o, ut, offline);
+      $$('details.ref-team').forEach((d) => { if (opened.has($('.ref-name', d).textContent)) d.open = true; });
+    };
+    const fail = (msg) => { if (here()) { refView = null; view.innerHTML = `<div class="card empty">${msg}</div>`; } };
+    if (!/^[A-Za-z0-9_-]{32,64}$/.test(key)) { fail('Link inválido. Confira se ele foi copiado inteiro.'); return; }
+    let cached = null;
+    try { cached = JSON.parse(localStorage.getItem(cacheKey)); } catch (e) { /* sem cópia */ }
+    if (cached && cached.d) show(cached.d, cached.ut);
+    else view.innerHTML = '<div class="card empty">Abrindo…</div>';
+    try {
+      const d = await fbFetch(`${ARB_BASE}/${key}?key=${FB.apiKey}`);
+      const f = (d && d.fields) || {};
+      const data = f.data && f.data.stringValue;
+      if (!data) throw fbError('closed', '');
+      const ut = typeof d.updateTime === 'string' ? d.updateTime : '';
+      try { localStorage.setItem(cacheKey, JSON.stringify({ d: data, ut })); } catch (e) { /* sem espaço */ }
+      show(data, ut);
+    } catch (e) {
+      if (e.kind === 'closed') {
+        try { localStorage.removeItem(cacheKey); } catch (e2) { /* nada */ }
+        fail('Este link não está mais disponível: a organização encerrou o link.');
+      } else if (cached && cached.d) show(cached.d, cached.ut, true);
+      else fail(e.kind === 'offline' ? 'Sem internet. Conecte-se para abrir o link.' : esc(e.message));
+    }
+  }
+
   /** Link curto: busca os dados da ficha no servidor (guarda uma cópia para abrir sem internet depois). */
   async function openShortLink(key) {
     const cacheKey = 'gt-ficha:' + key;
@@ -2842,7 +3568,9 @@ ${T.kind === 'fichas' ? '' : `
         if (!cached) fail('Esta ficha não está mais disponível: as inscrições online foram encerradas ou o link foi trocado.<br>Fale com a organização do torneio.');
         return;
       }
-      const owned = !!d.own;
+      // O Pix só aparece se a chave do link tem o carimbo da conta dona: assim ninguém recria um link
+      // encerrado (ou inventa um) com o próprio Pix.
+      const owned = !!d.own && await VB.keyOwnedBy(key, d.own);
       try { localStorage.setItem(cacheKey, d.inv); localStorage.setItem(ownKey, owned ? '1' : '0'); } catch (e) { /* sem armazenamento */ }
       if (d.inv !== cached || owned !== cachedOwn) show(d.inv, owned);
     } catch (e) {
@@ -2858,10 +3586,18 @@ ${T.kind === 'fichas' ? '' : `
     const collect = () => ({ team: $('#r-team').value.trim(), paid: !!($('#r-paid') && $('#r-paid').checked), ...readRoster(f, minYear) });
     const saveDraft = () => {
       const c = collect();
-      localStorage.setItem(draftKey(), JSON.stringify({ team: c.team, staff: c.staff, players: c.players, paid: c.paid }));
+      const mod = invite ? undefined : (($('input[name=rmod]:checked', f) || {}).value || 'quadra');
+      localStorage.setItem(draftKey(), JSON.stringify({ team: c.team, staff: c.staff, players: c.players, paid: c.paid, mod }));
     };
-    f.addEventListener('input', saveDraft);
-    f.addEventListener('change', saveDraft);
+    // Ficha em branco: trocar a modalidade guarda o que já foi digitado e remonta a ficha.
+    $$('input[name=rmod]', f).forEach((el) => el.addEventListener('change', () => { saveDraft(); setTimeout(render); }));
+    // Atleta menor de idade: a declaração aparece e passa a ser obrigatória.
+    const anyMinor = (players) => VB.hasMinors(players, todayIso(), minYear);
+    const paintMinors = () => $('#r-minors').classList.toggle('hidden', !anyMinor(collect().players));
+    f.addEventListener('input', () => { saveDraft(); paintMinors(); });
+    f.addEventListener('change', () => { saveDraft(); paintMinors(); });
+    f.addEventListener('click', () => setTimeout(() => { if (f.isConnected) paintMinors(); })); // linha removida
+    paintMinors();
     f.addEventListener('submit', (e) => {
       e.preventDefault();
       const codeOnly = forceCode;
@@ -2869,11 +3605,17 @@ ${T.kind === 'fichas' ? '' : `
       const c = collect();
       const errors = c.errors.slice();
       if (!c.players.length) errors.push('Inclua pelo menos um jogador.');
-      else if (invite && invite.lim) VB.rosterCheck(invite.lim, c.players).forEach((x) => errors.push(x.msg));
+      else if (invite ? invite.lim : blankSpec()) VB.rosterCheck(invite ? invite.lim : blankSpec().lim, c.players).forEach((x) => errors.push(x.msg));
+      const minors = anyMinor(c.players);
+      paintMinors();
+      const noConsent = minors && !$('#r-consent').checked;
+      if (noConsent) errors.push('Há atletas menores de idade: marque a declaração de autorização dos pais ou responsáveis.');
       $('#rErr').innerHTML = errors.map((x) => `<li>${esc(x)}</li>`).join('');
+      if (noConsent && errors.length === 1) $('#r-consent').focus();
       if (errors.length || !confirmWarnings(c.warnings)) return;
       saveDraft();
       const reg = { team: c.team, staff: c.staff, players: c.players };
+      if (minors) Object.assign(reg, { minorsOk: true, minorsAt: new Date().toISOString() });
       if (invite) Object.assign(reg, { tid: invite.tid, teamId: invite.teamId });
       if (invite && invite.pay) reg.paid = c.paid;
       const code = VB.encodeRegistration(reg);
@@ -2881,13 +3623,14 @@ ${T.kind === 'fichas' ? '' : `
         tournament: invite ? invite.tname : '',
         date: invite ? invite.date : '',
         place: invite ? invite.place : '',
-        category: invite ? invite.cat : '',
+        category: invite ? invite.cat : ((blankSpec() || {}).label || ''),
         minYear,
-        fields: invite ? invite.f : null,
+        fields: invite ? invite.f : ((blankSpec() || {}).f || null),
         event: !!(invite && invite.ev),
         team: c.team,
         staff: c.staff,
         players: c.players,
+        consentAt: reg.minorsAt || '',
         source: 'preenchida pelo técnico',
       });
       $('#shareRegPdfBtn').classList.toggle('hidden', !canShareFile(lastRegPdf()));
@@ -2903,19 +3646,39 @@ ${T.kind === 'fichas' ? '' : `
       const btn = $('#regSendBtn');
       btn.disabled = true;
       btn.textContent = 'Enviando…';
-      fbPut(invite.k, code, VB.newKey().slice(0, 12), new Date().toISOString()).then(() => {
+      const k = invite.k;
+      codeTargetOk(invite).then((ok) => {
+        if (!ok) throw fbError('unverified', '');
+        return fbPut(k, code, VB.newKey().slice(0, 12), new Date().toISOString());
+      }).then(() => {
         $('#regSentMsg').textContent = `A ficha de ${c.team} chegou à organização em ${fmtWhen(new Date().toISOString())}. Ela vai conferir e confirmar a inscrição.`;
         show(true, '');
       }).catch((e) => {
         const why = e.kind === 'offline' ? 'Sem internet agora. Tente enviar de novo quando tiver conexão, ou mande o código abaixo à organização (WhatsApp, SMS...).'
           : e.kind === 'closed' ? 'As inscrições online deste time foram encerradas ou o link foi trocado. Mande o código abaixo à organização ou peça um novo link.'
-            : `${esc(e.message)} Se preferir, mande o código abaixo à organização.`;
+            : e.kind === 'unverified' ? 'Não deu para confirmar que este código leva à organização do torneio, então a ficha <b>não foi enviada</b>. Mande o código abaixo direto para a organização, ou peça a ela o link da ficha.'
+              : `${esc(e.message)} Se preferir, mande o código abaixo à organização.`;
         show(false, why);
       }).finally(() => {
         btn.disabled = false;
         btn.textContent = '📤 Enviar inscrição';
       });
     });
+  }
+
+  /**
+   * O endereço de envio veio de um código colado (ou link comprido), que qualquer um pode montar.
+   * Só envia se o documento existe, tem dono, a chave tem o carimbo desse dono e o convite guardado
+   * nele é do mesmo torneio e do mesmo time. No link curto o técnico já abriu a ficha pelo próprio documento.
+   */
+  async function codeTargetOk(inv) {
+    if (!inv.fromCode) return true;
+    const d = await fbGet(inv.k); // sem internet: o erro segue para a mensagem de sempre
+    if (!d || !d.own || !d.inv || !(await VB.keyOwnedBy(inv.k, d.own))) return false;
+    try {
+      const real = VB.decodeInvite(d.inv);
+      return real.tid === inv.tid && real.teamId === inv.teamId;
+    } catch (e) { return false; }
   }
 
   actions.regCodeOnly = () => { forceCode = true; $('#fReg').requestSubmit(); };
@@ -2963,6 +3726,7 @@ ${T.kind === 'fichas' ? '' : `
   // ---------- conta (opcional): login com Google e backup dos torneios ----------
   const C = window.GTConta;
   const cloud = { busy: false, again: false, timer: null, later: false, laterTimer: null, lastFull: 0, conflicts: [], big: new Set(), state: '', msg: '' };
+  const DEL_PENDING = 'A exclusão da conta não terminou. Toque para continuar.';
   const isDesktop = () => !!(window.gtDesktop && typeof window.gtDesktop.login === 'function');
 
   const ICON_USER = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>';
@@ -3023,6 +3787,7 @@ ${T.kind === 'fichas' ? '' : `
   /** Sincronização completa: compara com a conta e envia, baixa ou pergunta. */
   async function cloudSync() {
     if (!C || !C.info()) return;
+    if (C.deleting()) { cloud.again = false; cloudState('err', DEL_PENDING); return; }
     if (cloud.busy) { cloud.again = true; return; }
     cloud.busy = true;
     cloud.again = false;
@@ -3035,6 +3800,9 @@ ${T.kind === 'fichas' ? '' : `
       const rmap = new Map(remote.map((r) => [r.id, r]));
       const byId = (id) => db.tournaments.find((x) => x.id === id);
       const plan = C.planSync(db.tournaments.map((t) => ({ id: t.id, u: C.verOf(t) })), remote, C.base());
+      // A conta ficou vazia de repente: se ela foi apagada em outro aparelho, a renovação da sessão falha
+      // aqui e os torneios deste aparelho continuam (em vez de sumirem como "excluídos em outro aparelho").
+      if (!remote.length && plan.removeLocal.length) await C.idToken(true);
       plan.same.forEach((id) => C.setBase(id, rmap.get(id).u, rmap.get(id).ut));
       plan.forget.forEach((id) => C.setBase(id, null));
       for (const id of plan.download) {
@@ -3067,12 +3835,14 @@ ${T.kind === 'fichas' ? '' : `
       cloud.conflicts = plan.conflicts.map((id) => ({ id, lu: C.verOf(byId(id)), ru: rmap.get(id).u, ut: rmap.get(id).ut, nome: rmap.get(id).nome }));
       cloud.lastFull = Date.now();
       C.touched();
+      await usageTick();
+      await linkSweep();
       if (bad.length) cloudState('err', `${bad.length === 1 ? 'Um torneio guardado na conta está danificado' : `${bad.length} torneios guardados na conta estão danificados`} e não pôde ser aberto. Os outros foram guardados normalmente.`);
       else cloudState(cloud.conflicts.length ? 'conflict' : 'ok');
     } catch (e) {
       if (e.kind === 'changed') cloud.again = true;
       cloudState(e.kind === 'offline' ? 'off' : 'err', e.message);
-      if (e.kind === 'auth') { toast(e.message); cloudState(''); if (!modal.open) render(); }
+      if (e.kind === 'auth' || e.kind === 'gone') { toast(e.message); cloudState(''); if (!modal.open) render(); }
     } finally {
       cloud.busy = false;
       if (changed) {
@@ -3088,15 +3858,42 @@ ${T.kind === 'fichas' ? '' : `
     }
   }
 
+  /**
+   * Faxina dos links vencidos (no lugar da TTL do Firestore, que exige faturamento): depois da sincronização,
+   * no máximo uma vez por dia, apaga do servidor os links desta conta cuja validade já passou. Os links em uso
+   * neste aparelho ficam (inscrição online aberta, link da arbitragem ativo): a validade deles é renovada aqui.
+   * Nunca atrapalha o backup.
+   */
+  async function linkSweep() {
+    if (!C || !C.info() || C.deleting()) return;
+    const keep = new Set();
+    db.tournaments.forEach((t) => {
+      if (VB.onlineOpen(t)) t.teams.forEach((tm) => { if (tm.online && tm.online.key) keep.add(tm.online.key); });
+      if (t.arb && t.arb.key) keep.add(t.arb.key);
+    });
+    try { await C.sweepExpired(keep); } catch (e) { /* tenta de novo na próxima sincronização */ }
+  }
+
+  /**
+   * Registro de uso na conta, a cada sincronização completa (no máximo uma gravação por hora):
+   * versão, aparelho e quantos torneios, times e jogos há aqui. Nunca atrapalha o backup.
+   */
+  async function usageTick() {
+    if (!C || !C.info() || C.deleting()) return;
+    try {
+      await C.putUsage(Object.assign({ ver: APP_VERSION, plat: platform() }, VB.usageCounts(db.tournaments)));
+    } catch (e) { /* sem internet ou servidor recusou: tenta na próxima sincronização */ }
+  }
+
   /** Depois de salvar: envia só o que mudou aqui (sem ler a lista da conta). */
   function cloudSoon() {
-    if (!C || !C.info()) return;
+    if (!C || !C.info() || C.deleting()) return;
     clearTimeout(cloud.timer);
     cloud.timer = setTimeout(cloudPush, 4000);
   }
 
   async function cloudPush() {
-    if (!C || !C.info()) return;
+    if (!C || !C.info() || C.deleting()) return;
     if (cloud.busy) { cloud.again = true; return; }
     const base = C.base();
     const todo = db.tournaments.filter((t) => base[t.id] !== C.verOf(t) && !cloud.big.has(t.id) && !cloud.conflicts.some((c) => c.id === t.id));
@@ -3114,7 +3911,7 @@ ${T.kind === 'fichas' ? '' : `
     } catch (e) {
       if (e.kind === 'changed') full = true; // outro aparelho mexeu: compara tudo
       else cloudState(e.kind === 'offline' ? 'off' : 'err', e.message);
-      if (e.kind === 'auth') { toast(e.message); cloudState(''); if (!modal.open) render(); }
+      if (e.kind === 'auth' || e.kind === 'gone') { toast(e.message); cloudState(''); if (!modal.open) render(); }
     } finally {
       cloud.busy = false;
       if (full || cloud.again) cloudSync();
@@ -3212,17 +4009,21 @@ ${T.kind === 'fichas' ? '' : `
     return window.GTLogin.signIn();
   }
 
+  const signInMsg = (e) => (isDesktop() ? ((e && e.message) || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : loginError(e));
+
   actions.login = async (el) => {
     if (el) el.disabled = true;
     try {
       const r = await signIn();
       const me = C.start(r);
+      mustRelogin = false;
+      if (C.deleting()) { render(); actions.deleteAccount(); return; } // voltou para terminar a exclusão
       const n = db.tournaments.length;
       toast(`Conectado como ${me.email}.${n ? ' Guardando os torneios na conta…' : ''}`);
       render();
       await cloudSync();
     } catch (e) {
-      const msg = isDesktop() ? ((e && e.message) || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : loginError(e);
+      const msg = signInMsg(e);
       if (msg) toast(msg);
     } finally {
       if (el) el.disabled = false;
@@ -3231,6 +4032,7 @@ ${T.kind === 'fichas' ? '' : `
 
   actions.account = () => {
     const me = C && C.info();
+    if (C && C.deleting()) { actions.deleteAccount(); return; }
     if (!me) {
       if (!isDesktop() && navigator.onLine) loadLogin().catch(() => {}); // a janela do Google precisa abrir logo no toque
       openModal(`
@@ -3242,6 +4044,7 @@ ${T.kind === 'fichas' ? '' : `
           <li><b>cobrar a inscrição por Pix</b> com segurança.</li>
         </ul>
         <p class="small muted">Sem conta, tudo continua funcionando só neste aparelho.${isDesktop() ? ' No Windows, o login abre no navegador do computador.' : ''}</p>
+        <p class="small muted">Com a conta, o app também guarda um registro de uso, sem nenhum dado dos atletas. <a href="#/privacidade">Saiba mais</a></p>
         <div class="modal-actions">
           <button class="btn ghost" data-act="closeModal">Agora não</button>
           <button class="btn accent" data-act="loginModal">Entrar com Google</button>
@@ -3259,14 +4062,176 @@ ${T.kind === 'fichas' ? '' : `
         <button class="btn secondary" data-act="cloudNow">Conferir com a conta agora</button>
         ${cloud.conflicts.length ? '<button class="btn" data-act="cloudConflicts">Resolver versões diferentes</button>' : ''}
       </div>
+      <h3 style="margin-top:1.2rem">Sugestões</h3>
+      <label class="check"><input type="checkbox" id="contactOk" ${C.contact() === true ? 'checked' : ''}> <span>Aceito receber e-mail do G-Torneio pedindo a minha opinião e sugestões (opcional). Dá para desmarcar quando quiser.</span></label>
+      <p class="small muted">A conta guarda um registro de uso: a última vez que você usou, a versão do app, o tipo de aparelho e quantos torneios, times e jogos você tem. Nenhum dado dos atletas. <a href="#/privacidade">Privacidade</a></p>
       <h3 style="margin-top:1.2rem">Sair</h3>
       <p class="small muted" style="margin-top:0">Em computador emprestado ou compartilhado, use <b>Sair e apagar deste aparelho</b>: os torneios continuam na sua conta.</p>
       <div class="modal-actions">
         <button class="btn ghost" data-act="closeModal">Fechar</button>
         <button class="btn secondary" data-act="logout">Sair</button>
         <button class="btn danger" data-act="logout" data-wipe="1">Sair e apagar deste aparelho</button>
-      </div>`);
+      </div>
+      <hr class="sep">
+      <p class="small muted" style="margin:0">Não quer mais a conta? <button type="button" class="link-btn" data-act="deleteAccount">Apagar minha conta</button></p>`, () => {
+      const box = $('#contactOk');
+      // A escolha pode ter mudado em outro aparelho: confere na conta (sem internet, fica a deste aparelho).
+      C.getContact().then((on) => { if (box.isConnected && !box.disabled) box.checked = on; }).catch(() => {});
+      box.addEventListener('change', async () => {
+        const on = box.checked;
+        box.disabled = true;
+        try {
+          await C.setContact(on);
+          toast(on ? 'Combinado: podemos escrever para você pedindo sugestões.' : 'Pronto: não vamos escrever para você.');
+        } catch (e) {
+          box.checked = !on;
+          toast(`Não deu para guardar a escolha agora. ${e.message}`);
+        } finally {
+          box.disabled = false;
+        }
+      });
+    });
   };
+
+  // ---------- apagar a conta ----------
+  let erasing = false; // exclusão em andamento nesta aba
+  let mustRelogin = false; // o servidor pediu login novo (o relógio do aparelho pode estar errado)
+
+  /** Janela da exclusão. Se um pedido anterior parou no meio, oferece continuar ou desistir. */
+  function deleteModal(error) {
+    const me = C.info();
+    const pend = C.deleting();
+    if (!isDesktop() && navigator.onLine) loadLogin().catch(() => {}); // a janela do Google precisa abrir logo no toque
+    const fresh = me && !mustRelogin && C.recentLogin();
+    const why = error ? `<div class="notice warn small" role="alert">${esc(error)}</div>` : '';
+    if (pend) {
+      openModal(`
+        <h2>Terminar de apagar a conta</h2>
+        ${why}
+        <p style="margin-top:0">A exclusão da conta começou e não terminou. Parte dos dados pode ainda estar no servidor. Enquanto isso, o backup na conta está parado. Os torneios deste aparelho continuam aqui${pend.wipe ? ' e serão apagados só no final, como você pediu' : ''}.</p>
+        ${me ? `<p class="small muted">Conta: <b>${esc(me.email)}</b>${fresh ? '' : '. Vamos pedir que você entre de novo com o Google.'}</p>` : '<p class="small muted">Entre de novo com a mesma conta do Google para continuar.</p>'}
+        <p class="small" id="delOut" aria-live="polite"></p>
+        <div class="modal-actions">
+          <button class="btn ghost" data-act="closeModal">Depois</button>
+          <button class="btn secondary" data-act="cancelDelete">Desistir e manter a conta</button>
+          <button class="btn danger" data-act="${me ? 'runDelete' : 'loginModal'}">${me ? 'Continuar apagando' : 'Entrar com Google'}</button>
+        </div>`);
+      return;
+    }
+    openModal(`
+      <h2>Apagar minha conta</h2>
+      ${why}
+      <p style="margin-top:0">Vamos apagar do servidor, de vez, tudo o que é da conta <b>${esc(me.email)}</b>:</p>
+      <ul class="small">
+        <li>os backups dos torneios;</li>
+        <li>as fichas online e a chave Pix (os links enviados aos técnicos param de funcionar);</li>
+        <li>os links da arbitragem;</li>
+        <li>o seu login no G-Torneio. A sua conta do Google continua normal.</li>
+      </ul>
+      <p class="small muted">Isso não pode ser desfeito. Se você usa esta conta em outros aparelhos, saia dela neles antes: assim os torneios de lá não somem.</p>
+      <form id="fDel">
+        <label class="check"><input type="checkbox" id="delWipe"> <span>Apagar também os torneios deste aparelho${db.tournaments.length ? ` (${db.tournaments.length})` : ''}</span></label>
+        <div class="field"><label for="delWord">Para confirmar, digite APAGAR</label><input id="delWord" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+        ${fresh ? '' : '<p class="small muted">Por segurança, o Google vai pedir que você entre de novo.</p>'}
+        <p class="small" id="delOut" aria-live="polite"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" data-act="closeModal">Cancelar</button>
+          <button class="btn danger" id="delBtn" disabled>${fresh ? 'Apagar minha conta' : 'Entrar de novo e apagar'}</button>
+        </div>
+      </form>`, () => {
+      const ok = () => $('#delWord').value.trim().toUpperCase() === 'APAGAR';
+      $('#delWord').addEventListener('input', () => { $('#delBtn').disabled = !ok(); });
+      $('#fDel').addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (ok()) runDelete($('#delWipe').checked);
+      });
+    });
+  }
+
+  actions.deleteAccount = () => { if (C && (C.info() || C.deleting())) deleteModal(''); else actions.account(); };
+  actions.runDelete = () => { const d = C.deleting(); if (d) runDelete(d.wipe); };
+
+  actions.cancelDelete = () => {
+    if (erasing) return;
+    C.endDelete();
+    closeModal();
+    cloudState(C.info() ? 'ok' : '');
+    toast(C.info() ? 'A conta foi mantida. Guardando os torneios de novo…' : 'A exclusão foi cancelada.');
+    if (!C.info()) return;
+    db.tournaments.forEach(refreshOnlineInvs); // recria as fichas online que já tinham saído
+    cloudSync();
+  };
+
+  /** Os links online da conta apagada não existem mais: os times voltam a ficar sem link. */
+  function forgetOwnedLinks(uid) {
+    db.tournaments.forEach((t) => {
+      if (t.arb && t.arb.own === uid) { delete t.arb; t.updatedAt = Date.now(); } // o link saiu do servidor com a conta
+      const mine = t.teams.filter((tm) => tm.online && tm.online.own === uid);
+      if (!mine.length) return;
+      mine.forEach((tm) => { delete tm.online; });
+      if (t.online && !t.teams.some((tm) => tm.online && tm.online.key)) t.online = { enabled: false, open: false };
+      t.updatedAt = Date.now();
+    });
+  }
+
+  async function runDelete(wipe) {
+    const me = C.info();
+    if (erasing || !me) return;
+    erasing = true;
+    $$('#modalBody button, #modalBody input').forEach((b) => { b.disabled = true; });
+    const say = (m) => { const o = $('#delOut'); if (o) o.textContent = m; };
+    let fail = null;
+    try {
+      // 1. Login recente, antes de apagar qualquer coisa.
+      if (mustRelogin || !C.recentLogin()) {
+        say('Entre de novo com o Google para confirmar que é você…');
+        let r;
+        try { r = await signIn(); } catch (e) { throw new Error(signInMsg(e) || 'Você fechou a janela do Google antes de entrar.'); }
+        if (r.uid !== me.uid) throw new Error(`Você entrou com outra conta (${r.email}). Para apagar esta, entre com ${me.email}.`);
+        C.start(r);
+        mustRelogin = false;
+      }
+      // 2. Para o backup e espera o que estiver no meio do caminho.
+      C.beginDelete(wipe);
+      clearTimeout(cloud.timer);
+      for (let i = 0; cloud.busy && i < 150; i++) await new Promise((ok) => { setTimeout(ok, 200); });
+      await Promise.allSettled([...fbBusy.values()]);
+      clearTimeout(arb.timer);
+      await Promise.allSettled([...arb.busy.values()]);
+      // 3. Links criados antes de entrar na conta: só saem se os torneios daqui também saírem.
+      if (wipe) {
+        const keys = db.tournaments.flatMap((t) => t.teams).filter((tm) => tm.online && tm.online.key && tm.online.own !== me.uid).map((tm) => tm.online.key);
+        const res = await Promise.allSettled(keys.map(fbDelete));
+        const off = res.find((x) => x.status === 'rejected' && x.reason.kind === 'offline');
+        if (off) throw off.reason;
+      }
+      await C.deleteAccount(say);
+    } catch (e) {
+      fail = e;
+      if (e.kind === 'relogin') mustRelogin = true;
+    } finally {
+      erasing = false;
+    }
+    if (fail) {
+      cloudState(C.deleting() ? 'err' : C.info() ? 'ok' : '', C.deleting() ? DEL_PENDING : '');
+      if (C.info() || C.deleting()) deleteModal(fail.message); else { closeModal(); toast(fail.message); }
+      return;
+    }
+    aj = null;
+    inbox.tid = null;
+    inbox.items = Object.create(null);
+    cloud.conflicts = [];
+    cloud.big.clear();
+    if (wipe) {
+      db.tournaments = [];
+      try { localStorage.removeItem(KEY + '-corrompido'); } catch (e) { /* sem armazenamento */ }
+    } else forgetOwnedLinks(me.uid);
+    save();
+    closeModal();
+    cloudState('');
+    go('#/');
+    toast(wipe ? 'Conta e torneios apagados.' : 'Conta apagada. Os torneios continuam neste aparelho.');
+  }
 
   actions.cloudNow = () => { closeModal(); cloudSync(); };
   actions.loginModal = (el) => { closeModal(); actions.login(el); };
@@ -3342,7 +4307,9 @@ ${T.kind === 'fichas' ? '' : `
   cloudReady = true;
   // Quando conferir com a conta: ao abrir, ao voltar a internet e ao voltar para o app (no máximo a cada minuto).
   if (C && C.info()) setTimeout(cloudSync, 800);
-  window.addEventListener('online', () => { if (C && C.info()) cloudSync(); });
+  // Links da arbitragem: confere ao abrir (uma mudança feita sem internet ainda pode estar pendente).
+  if (C && C.info() && db.tournaments.some((t) => t.arb)) setTimeout(arbFlush, 3000);
+  window.addEventListener('online', () => { if (C && C.info()) { cloudSync(); arbSoon(); } });
   document.addEventListener('visibilitychange', () => {
     if (!C || !C.info()) return;
     if (document.visibilityState === 'visible' && Date.now() - cloud.lastFull > 60000) cloudSync();
@@ -3350,6 +4317,12 @@ ${T.kind === 'fichas' ? '' : `
   });
 
   $('#cloudBtn').addEventListener('click', () => actions.account());
+
+  // Rodapé: "Enviar sugestão" (só quando o formulário está configurado).
+  if (feedbackUrl()) {
+    $('#feedbackLink').href = feedbackUrl();
+    $('#feedbackFoot').classList.remove('hidden');
+  }
   cloudState(C && C.info() ? 'ok' : '');
 
   // ---------- PWA ----------

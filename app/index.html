@@ -7,8 +7,26 @@
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b4f8a">
-  <meta name="description" content="G-Torneio, gerenciador de torneios de vôlei de quadra: sorteio de chaves, tabela, placares, desempates e mata-mata. Funciona sem internet.">
-  <title>G-Torneio</title>
+  <title>G-Torneio: organizador de torneios de vôlei grátis</title>
+  <meta name="description" content="Organize torneios de vôlei de graça, no celular ou no computador: inscrição dos times, sorteio das chaves, tabela de jogos, placares, classificação e mata-mata. Funciona sem internet.">
+  <!-- Endereço oficial: se mudar (domínio próprio), trocar aqui, no sitemap.xml e no robots.txt. -->
+  <link rel="canonical" href="https://willow0305.github.io/torneio-volei/">
+  <!-- Prévia do link no WhatsApp e nas redes sociais. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="G-Torneio">
+  <meta property="og:locale" content="pt_BR">
+  <meta property="og:url" content="https://willow0305.github.io/torneio-volei/">
+  <meta property="og:title" content="G-Torneio: organizador de torneios de vôlei grátis">
+  <meta property="og:description" content="Organize torneios de vôlei de graça, no celular ou no computador: inscrição dos times, sorteio das chaves, tabela de jogos, placares, classificação e mata-mata. Funciona sem internet.">
+  <meta property="og:image" content="https://willow0305.github.io/torneio-volei/previa.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="G-Torneio: organizador de torneios de vôlei, do sorteio ao pódio, mesmo sem internet">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="G-Torneio: organizador de torneios de vôlei grátis">
+  <meta name="twitter:description" content="Organize torneios de vôlei de graça, no celular ou no computador: inscrição dos times, sorteio das chaves, tabela de jogos, placares, classificação e mata-mata. Funciona sem internet.">
+  <meta name="twitter:image" content="https://willow0305.github.io/torneio-volei/previa.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -28,6 +46,85 @@
   </header>
   <nav id="tabs" class="tabs hidden" aria-label="Seções do torneio"></nav>
   <main id="view" tabindex="-1"></main>
+
+  <!-- Textos fixos, no HTML para o Google conseguir ler. No app, cada um só aparece na própria página (links no rodapé). -->
+  <article class="static-page" data-page="sobre">
+    <p class="static-back hidden"><a href="#/" data-act="back">← Voltar</a></p>
+    <noscript><p class="notice">Para usar o G-Torneio, ative o JavaScript no navegador.</p></noscript>
+    <h1>Organize seu torneio de vôlei, do sorteio ao pódio</h1>
+    <p>O G-Torneio é um organizador de torneios de vôlei gratuito, de quadra, quarteto ou praia, feito para clubes, escolas, ligas e grupos de amigos. Ele funciona no celular e no computador, mesmo sem internet no ginásio ou na areia.</p>
+    <h2>O que ele faz</h2>
+    <ul>
+      <li><b>Inscrição dos times:</b> o técnico preenche a ficha por um link, sem instalar nada, e você confere e aceita.</li>
+      <li><b>Sorteio das chaves:</b> chaves equilibradas, com cabeças de chave, ou todos contra todos.</li>
+      <li><b>Tabela de jogos:</b> organizada por rodadas, com quadra e horário.</li>
+      <li><b>Placares e classificação:</b> placar por set, pontos e critérios de desempate no padrão da FIVB ou na ordem que você escolher.</li>
+      <li><b>Mata-mata:</b> chaveamento automático, disputa de 3º lugar e pódio.</li>
+      <li><b>Fichas em PDF:</b> prontas para imprimir e assinar.</li>
+    </ul>
+    <h2>Como usar</h2>
+    <ol>
+      <li>Toque em <b>+ Novo</b> e responda às perguntas: dados, categoria e formato.</li>
+      <li>Cadastre os times. Se quiser, envie a cada técnico o link da ficha de inscrição.</li>
+      <li>Faça o sorteio e lance os placares. A classificação e o mata-mata se atualizam sozinhos.</li>
+    </ol>
+    <h2>Perguntas frequentes</h2>
+    <h3>Precisa de internet?</h3>
+    <p>Só para abrir o site pela primeira vez, receber fichas online e guardar uma cópia na sua conta. O resto funciona sem internet.</p>
+    <h3>Precisa criar conta?</h3>
+    <p>Não. A conta do Google é opcional: serve para ter backup, usar o mesmo torneio em mais de um aparelho e mostrar a sua chave Pix na ficha de inscrição.</p>
+    <h3>Funciona no Windows e no celular?</h3>
+    <p>Sim. No celular, abra este site e toque em instalar (ou adicionar à tela de início). No Windows, use o site ou <a href="https://github.com/Willow0305/torneio-volei/releases" rel="noopener">baixe o programa</a>.</p>
+    <h3>Serve para quarteto e vôlei de praia?</h3>
+    <p>Sim. Ao criar o torneio, escolha a modalidade: quadra, quarteto (4 jogadores) ou praia (duplas). O app já sugere o número de jogadores e os pontos de cada set, e tudo pode ser mudado.</p>
+    <h3>Serve para categorias de base?</h3>
+    <p>Sim. Você define a categoria (Sub-15, Sub-17 e outras) e o app avisa quando um atleta está fora da idade.</p>
+  </article>
+
+  <article class="static-page hidden" data-page="privacidade">
+    <p class="static-back hidden"><a href="#/" data-act="back">← Voltar</a></p>
+    <h1>Privacidade</h1>
+    <p>Como o G-Torneio trata os dados pessoais, de acordo com a Lei Geral de Proteção de Dados (LGPD). Atualizado em dezembro de 2026.</p>
+    <h2>Quais dados o app guarda</h2>
+    <ul>
+      <li><b>Atletas:</b> nome, número, data de nascimento e posição. O organizador escolhe o que a ficha pede.</li>
+      <li><b>Comissão técnica:</b> nome e função.</li>
+      <li><b>Organizador que entra com o Google:</b> nome, e-mail e identificação da conta. Se ele cobrar inscrição, também a chave Pix e o nome de quem recebe.</li>
+      <li><b>Registro de uso (só de quem entra com o Google):</b> a última vez que usou o app, a versão, o tipo de aparelho (celular, computador ou app do Windows) e quantos torneios, times e jogos a pessoa tem. Não leva nenhum dado dos atletas. Serve para saber quem usa o G-Torneio e melhorar o app.</li>
+      <li><b>Aceite de contato (opcional):</b> na conta, o organizador pode marcar que aceita receber e-mail pedindo a opinião e sugestões dele. O app guarda essa escolha e a data.</li>
+      <li><b>Sugestões enviadas:</b> o botão <b>Enviar sugestão</b> abre um formulário do Google (Google Forms). Junto vão a versão do app e o tipo de aparelho. Não escreva dados de atletas no formulário.</li>
+    </ul>
+    <p>O app não tem anúncios, não usa Google Analytics nem cookies e não vende dados.</p>
+    <h2>Quando o G-Torneio escreve para você</h2>
+    <p>Só escrevemos por e-mail para quem marcou, na conta, que aceita ser contatado para dar sugestões. O e-mail usado é o da conta do Google, e só para isso. Para não receber mais, desmarque a opção no botão da conta, a qualquer momento.</p>
+    <h2>Onde os dados ficam e por quanto tempo</h2>
+    <ul>
+      <li><b>No aparelho do organizador:</b> todo torneio fica salvo ali até ele excluir.</li>
+      <li><b>No aparelho do técnico:</b> o rascunho da ficha fica salvo ali até ele tocar em <b>Limpar ficha</b> ou limpar os dados do navegador.</li>
+      <li><b>Na inscrição online (opcional):</b> a ficha enviada passa pelo Firebase, um serviço do Google, em São Paulo, e sai de lá quando o organizador aceita ou recusa. Os dados que abrem o link (torneio, time e os jogadores já cadastrados) ficam até as inscrições serem encerradas.</li>
+      <li><b>Na conta do organizador (opcional):</b> a cópia dos torneios fica no mesmo serviço até ele excluir o torneio ou apagar a conta. O registro de uso e o aceite de contato ficam no mesmo serviço até a conta ser apagada.</li>
+      <li><b>No formulário de sugestões:</b> as respostas ficam no Google Forms, com o responsável pelo G-Torneio, até serem lidas e resolvidas.</li>
+      <li><b>No link para a arbitragem (opcional):</b> os nomes dos times, da comissão técnica e o número e o nome dos jogadores ficam no mesmo serviço até o torneio terminar, o organizador apagar os dados dos atletas, encerrar o link, excluir o torneio ou apagar a conta. O link não leva data de nascimento nem posição.</li>
+    </ul>
+    <h2>Quem pode ver</h2>
+    <ul>
+      <li>O organizador do torneio.</li>
+      <li>Quem tiver o link da ficha de um time vê os dados daquele time. Por isso, o link deve ir só para o técnico.</li>
+      <li>Quem tiver o link para a arbitragem vê os times, a comissão técnica e o número e o nome dos jogadores. Por isso, ele deve ir só para a arbitragem.</li>
+      <li>Quem receber do organizador um PDF, um backup ou o código do torneio.</li>
+    </ul>
+    <p>O responsável pelo G-Torneio administra o servidor. Ele vê o registro de uso, o aceite de contato e as sugestões enviadas. O resto, ele só acessa se for preciso para manter o serviço, atender a um pedido seu ou cumprir a lei.</p>
+    <h2>Atletas menores de idade</h2>
+    <p>Para enviar a ficha de atletas com menos de 18 anos, o técnico declara que tem a autorização dos pais ou responsáveis. A declaração fica registrada com data e hora na ficha que o organizador recebe.</p>
+    <h2>Como corrigir ou apagar os dados</h2>
+    <ul>
+      <li><b>Atletas, pais e técnicos:</b> peçam ao organizador do torneio, que é quem guarda a ficha. Ele pode corrigir ou apagar.</li>
+      <li><b>Organizador:</b> em <b>⚙ Ajustes</b>, dá para apagar os dados dos atletas ou o torneio inteiro. No botão da conta, <b>Apagar minha conta</b> remove do servidor os backups, as fichas online da conta, a chave Pix, os links para a arbitragem, o registro de uso, o aceite de contato e o login.</li>
+      <li><b>Não conseguiu?</b> Fale com o responsável pelo G-Torneio: o e-mail está em <a href="https://github.com/Willow0305/torneio-volei#contato" rel="noopener">Contato</a>.</li>
+    </ul>
+  </article>
+
+  <footer class="foot no-print"><a href="#/sobre">Sobre</a> <span aria-hidden="true">·</span> <a href="#/privacidade">Privacidade</a><span id="feedbackFoot" class="hidden"> <span aria-hidden="true">·</span> <a id="feedbackLink" href="#/" target="_blank" rel="noopener">Enviar sugestão</a></span></footer>
   <dialog id="modal"><div id="modalBody"></div></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="js/engine.js"></script>

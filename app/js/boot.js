@@ -6,6 +6,9 @@
     document.documentElement.style.display = 'none';
     return;
   }
+  // O texto "Sobre" vem visível no HTML (para o Google e para quem está sem JavaScript). Enquanto o app
+  // carrega, fica escondido, para não piscar na tela inicial.
+  document.documentElement.classList.add('abrindo');
   try {
     var m = localStorage.getItem('gt-tema');
     if (m === 'light' || m === 'dark') document.documentElement.dataset.theme = m;

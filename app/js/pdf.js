@@ -389,6 +389,12 @@
     // Declaração e assinaturas
     y += 20;
     const decl = wrap(`Declaramos que as informações acima são verdadeiras e que os atletas inscritos estão de acordo com o regulamento do ${data.event ? 'evento' : 'torneio'}.`, CW, 9.5);
+    // Autorização dos pais (atletas menores de idade), declarada por quem preencheu a ficha.
+    const when = data.consentAt ? new Date(data.consentAt) : null;
+    if (when && !Number.isNaN(when.getTime()) && players.length) {
+      const at = `${when.toLocaleDateString('pt-BR')} às ${when.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+      decl.push(...wrap(`Quem preencheu a ficha declarou, em ${at}, que tem autorização dos pais ou responsáveis para enviar os dados dos atletas menores de idade.`, CW, 9.5));
+    }
     ensure(decl.length * 13 + 110);
     decl.forEach((l) => { doc.text(M, y + 10, l, { size: 9.5, color: MUTED }); y += 13; });
     y += 22;
@@ -413,7 +419,98 @@
     return doc.output();
   }
 
-  const api = { Doc, textWidth, fit, wrap, registrationPdf };
+  /**
+   * Lista da arbitragem: todos os times, com a comissão técnica e o número e o nome dos jogadores.
+   * data: { tournament, date, place, category, teams:[{ name, staff:[{name,role}], players:[{number,name}] }],
+   *         updatedAt (texto ISO, opcional), generatedAt }
+   */
+  function refereePdf(data) {
+    const doc = new Doc({ title: `Times e jogadores - ${data.tournament || ''}` });
+    const M = 40;
+    const CW = doc.W - 2 * M;
+    const BOTTOM = doc.H - 60;
+    const RH = 17;
+    const generated = fmtDateTime(data.generatedAt || Date.now());
+    const teams = data.teams || [];
+    let y = 0;
+
+    function header(first) {
+      doc.rect(0, 0, doc.W, first ? 78 : 44, { fill: BLUE });
+      if (first) {
+        doc.text(M, 34, 'TIMES E JOGADORES', { size: 20, bold: true, color: '#ffffff' });
+        doc.text(M, 56, data.tournament || 'Torneio de vôlei', { size: 12, color: '#ffffff', maxWidth: CW });
+        y = 98;
+      } else {
+        doc.text(M, 28, `Times e jogadores · ${data.tournament || ''} (continuação)`, { size: 11, bold: true, color: '#ffffff', maxWidth: CW });
+        y = 62;
+      }
+    }
+
+    header(true);
+    const meta = [fmtDate(data.date), data.place, data.category].filter(Boolean).join(' · ');
+    if (meta) { doc.text(M, y, meta, { size: 10, color: MUTED, maxWidth: CW }); y += 16; }
+    doc.text(M, y, `${teams.length} ${teams.length === 1 ? 'time' : 'times'}. Lista só para consulta da arbitragem.`, { size: 9, color: MUTED, maxWidth: CW });
+    y += 22;
+
+    /** Cabeçalho da tabela de jogadores. */
+    function head() {
+      doc.rect(M, y, CW, RH, { fill: HEAD_BG });
+      doc.text(M + 25, y + 12, 'Nº', { size: 8.5, bold: true, color: MUTED, align: 'center' });
+      doc.text(M + 58, y + 12, 'NOME', { size: 8.5, bold: true, color: MUTED });
+      y += RH;
+    }
+
+    /** Título do time (repetido, com "continuação", se a lista passar de página). */
+    function teamTitle(tm, cont) {
+      doc.rect(M, y, CW, 24, { fill: BLUE });
+      const count = `${tm.players.length} ${tm.players.length === 1 ? 'jogador' : 'jogadores'}`;
+      doc.text(M + 10, y + 16, tm.name + (cont ? ' (continuação)' : ''), { size: 12, bold: true, color: '#ffffff', maxWidth: CW - 120 });
+      doc.text(M + CW - 10, y + 16, count, { size: 9, color: '#ffffff', align: 'right' });
+      y += 24;
+    }
+
+    teams.forEach((tm) => {
+      const staffLines = tm.staff.length ? wrap(tm.staff.map((s) => `${s.role}: ${s.name}`).join('   ·   '), CW - 20, 9) : [];
+      // O título não fica sozinho no fim da página: vai junto com a comissão e pelo menos 3 jogadores.
+      const need = 24 + staffLines.length * 13 + 8 + RH * (1 + Math.min(3, Math.max(1, tm.players.length)));
+      if (y + need > BOTTOM) { doc.addPage(); header(false); }
+      teamTitle(tm, false);
+      if (staffLines.length) {
+        y += 4;
+        staffLines.forEach((l) => { doc.text(M + 10, y + 10, l, { size: 9, color: MUTED }); y += 13; });
+      }
+      y += 4;
+      head();
+      if (!tm.players.length) {
+        doc.text(M + 58, y + 12, 'Sem jogadores cadastrados.', { size: 9.5, color: MUTED });
+        doc.line(M, y + RH, M + CW, y + RH, { color: LINE, width: 0.4 });
+        y += RH;
+      }
+      tm.players.forEach((p, i) => {
+        if (y + RH > BOTTOM) { doc.addPage(); header(false); teamTitle(tm, true); head(); }
+        if (i % 2) doc.rect(M, y, CW, RH, { fill: ZEBRA });
+        doc.text(M + 25, y + 12, p.number == null ? '—' : String(p.number), { size: 10, bold: true, align: 'center' });
+        doc.text(M + 58, y + 12, p.name || '', { size: 10, maxWidth: CW - 66 });
+        doc.line(M, y + RH, M + CW, y + RH, { color: LINE, width: 0.4 });
+        y += RH;
+      });
+      y += 20;
+    });
+    if (!teams.length) doc.text(M, y + 10, 'Nenhum time cadastrado ainda.', { size: 10, color: MUTED });
+
+    const total = doc.pages.length;
+    const upd = data.updatedAt ? fmtDateTime(data.updatedAt) : '';
+    doc.pages.forEach((ops, i) => {
+      doc.ops = ops;
+      const fy = doc.H - 28;
+      doc.line(M, fy - 12, M + CW, fy - 12, { color: LINE, width: 0.5 });
+      doc.text(M, fy, `Gerada em ${generated}${upd ? ` · dados atualizados pela organização em ${upd}` : ''} · G-Torneio`, { size: 7.5, color: MUTED, maxWidth: CW - 70 });
+      doc.text(M + CW, fy, `Página ${i + 1} de ${total}`, { size: 7.5, color: MUTED, align: 'right' });
+    });
+    return doc.output();
+  }
+
+  const api = { Doc, textWidth, fit, wrap, registrationPdf, refereePdf };
   global.VBPDF = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
