@@ -131,7 +131,7 @@
 
   // ---------- versão, aparelho e sugestões ----------
   /** Versão do app. A cada versão nova, trocar aqui e no package.json (um teste confere os dois). */
-  const APP_VERSION = '0.8.0';
+  const APP_VERSION = '0.8.1';
   /** 'windows' (app do Windows), 'celular' (celular ou tablet) ou 'computador' (navegador no computador). */
   function platform() {
     if (window.gtDesktop && typeof window.gtDesktop.login === 'function') return 'windows';
@@ -2397,6 +2397,11 @@
       return;
     }
     const soft = over.map((x) => x.msg);
+    // Ficha feita pelo link de outro torneio (ex.: Sub-15 colada no Sub-17, com time de mesmo nome).
+    if (reg.tid && reg.tid !== T.id) {
+      const other = db.tournaments.find((x) => x.id === reg.tid);
+      soft.unshift(`⚠ Esta ficha foi feita para ${other ? `o torneio "${other.name}"` : 'outro torneio'}, não para "${T.name}". Confira se colou no torneio certo.`);
+    }
     if (VB.deadlinePassed(T.roster, todayIso())) soft.push(`A ficha chegou depois do prazo (${fmtDate(T.roster.deadline)}).`);
     if (lacksConsent(reg, players)) soft.push(NO_CONSENT);
     if (soft.length && !confirm(`Atenção:\n\n${soft.join('\n')}\n\nImportar mesmo assim?`)) return;

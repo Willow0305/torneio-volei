@@ -465,6 +465,12 @@
       });
       if (tm.logo !== undefined && !isLogo(tm.logo)) delete tm.logo;
     });
+    // Até a 0.8.0, com 3 no mata-mata nascia uma disputa de 3º impossível (uma semifinal é folga): sai.
+    if (t.bracket && t.bracket.thirdId && semisHaveBye(t, t.bracket.rounds)) {
+      const id = t.bracket.thirdId;
+      t.matches = t.matches.filter((m) => m.id !== id);
+      t.bracket.thirdId = null;
+    }
     t.online = t.online || undefined;
     if (!t.online) delete t.online;
     return t;
@@ -996,6 +1002,12 @@
     return `${ri + 1}ª fase`;
   }
 
+  /** Alguma semifinal é folga? (só acontece com 3 no mata-mata) */
+  function semisHaveBye(t, rounds) {
+    if (rounds.length < 2) return false;
+    return rounds[rounds.length - 2].some((id) => { const m = t.matches.find((x) => x.id === id); return !m || m.bye; });
+  }
+
   /** seeds: lista ordenada (melhor primeiro) de {id, gi?}. */
   function buildKnockout(t, seeds) {
     const n = seeds.length;
@@ -1033,7 +1045,8 @@
       ri++;
     }
     let thirdId = null;
-    if (t.format.thirdPlace && rounds.length >= 2) {
+    // Com 3 no mata-mata uma semifinal é folga: não há quem dispute o 3º (o perdedor da outra semifinal fica em 3º).
+    if (t.format.thirdPlace && rounds.length >= 2 && !semisHaveBye(t, rounds)) {
       const semis = rounds[rounds.length - 2];
       const m = newMatch({ stage: 'ko', round: rounds.length - 1, third: true, srcA: { m: semis[0], take: 'L' }, srcB: { m: semis[1], take: 'L' } });
       t.matches.push(m);
